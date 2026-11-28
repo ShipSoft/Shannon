@@ -67,11 +67,16 @@ target_link_libraries(
     PRIVATE
         phlex::module
         SHiP::DataModel
+        SHiP::DataModelIO
         ROOT::Hist
         ROOT::RIO
         ROOT::ROOTHistUtil
         ROOT::ROOTNTuple
         spdlog::spdlog
+)
+target_compile_definitions(
+    digitised_output_module
+    PRIVATE SHANNON_VERSION="${PROJECT_VERSION}"
 )
 
 # Smoke-test input generator (build-only, not installed)
@@ -82,7 +87,12 @@ target_include_directories(
 )
 target_link_libraries(
     make_test_input
-    PRIVATE SHiP::DataModel ROOT::RIO ROOT::ROOTNTuple SHiP::Random
+    PRIVATE
+        SHiP::DataModel
+        SHiP::DataModelIO
+        ROOT::RIO
+        ROOT::ROOTNTuple
+        SHiP::Random
 )
 
 # Install

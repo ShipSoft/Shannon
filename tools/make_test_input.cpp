@@ -14,6 +14,7 @@
 #include <SHiP/SimHit.hpp>
 #include <SHiP/SimParticle.hpp>
 #include <SHiP/detectors/detector_id.hpp>
+#include <SHiP/io/Provenance.hpp>
 #include <SHiP/random/philox_rng.hpp>
 #include <cstdint>
 #include <cstdio>
@@ -73,6 +74,18 @@ int main(int argc, char* argv[]) {
         }
         writer->Fill();
     }
+    writer.reset();  // commits "events"; provenance is appended afterwards
+
+    // A stand-in for the record aegir writes, so the smoke test can check that
+    // digitisation copies its input's provenance. One event per PoT.
+    auto job = SHiP::io::make_job_provenance("make_test_input");
+    job.n_events_processed = n_events;
+    job.n_events_written = n_events;
+    job.n_events_requested = n_events;
+    job.pot = static_cast<double>(n_events);
+    job.sum_weights = static_cast<double>(n_events);
+    job.sum_weights2 = static_cast<double>(n_events);
+    SHiP::io::write_provenance(filename, job, {});
 
     std::printf("Wrote %lu events to %s\n", n_events, filename.c_str());
     return 0;
