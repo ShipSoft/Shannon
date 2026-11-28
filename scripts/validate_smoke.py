@@ -6,7 +6,9 @@
 """Validate the smoke-test outputs of the digitisation workflow.
 
 Checks that the digitised-output file contains all per-detector RNTuples and
-that the validation file contains all histograms, each with entries.
+that the validation file contains all histograms, each with entries; and that
+its provenance records the job and copies the records of the input's jobs as
+its ancestors.
 """
 
 import os
@@ -47,6 +49,46 @@ def check_ntuples(path):
     return errors
 
 
+N_SPILLS = 10  # driver total in workflows/smoke.jsonnet
+N_INPUT_JOBS = 2  # make_test_input jobs merged in scripts/smoke.sh
+SEED = 42  # digitise_hits seed in workflows/smoke.jsonnet
+
+
+def check_provenance(path):
+    ROOT.gSystem.Load("libSHiPDataModelIO")
+    ROOT.gInterpreter.Declare('#include "SHiP/io/Provenance.hpp"')
+    provenance = ROOT.SHiP.io.read_provenance(path)
+    if provenance.jobs.size() != 1:
+        return [f"provenance: expected 1 job record, got {provenance.jobs.size()}"]
+    if provenance.ancestors.size() != N_INPUT_JOBS:
+        return [
+            f"provenance: expected {N_INPUT_JOBS} ancestors, got {provenance.ancestors.size()}"
+        ]
+    job = provenance.jobs[0]
+    errors = []
+
+    def expect(name, got, want):
+        if got != want:
+            errors.append(f"provenance {name}: got {got!r}, expected {want!r}")
+
+    expect("producer", str(job.producer), "Shannon")
+    ancestors = list(provenance.ancestors)
+    expect("ancestor producers", {str(a.producer) for a in ancestors}, {"make_test_input"})
+    expect(
+        "parents",
+        sorted(str(u) for u in job.parent_job_uuids),
+        sorted(str(a.job_uuid) for a in ancestors),
+    )
+    expect("input_files", [str(f) for f in job.input_files], ["smoke_input.root"])
+    expect("n_events_written", int(job.n_events_written), N_SPILLS)
+    expect("pot", job.pot.value() if job.pot.has_value() else None, float(N_SPILLS))
+    seed = job.seeds["digitise_hits"] if job.seeds.count("digitise_hits") else None
+    expect("seeds[digitise_hits]", seed, SEED)
+    if not job.versions.count("shannon"):
+        errors.append("provenance versions: no 'shannon'")
+    return errors
+
+
 def check_histograms(path):
     try:
         file = ROOT.TFile.Open(path)
@@ -68,7 +110,11 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         print(f"usage: {sys.argv[0]} <digi_output.root> <validation.root>", file=sys.stderr)
         sys.exit(2)
-    errors = check_ntuples(sys.argv[1]) + check_histograms(sys.argv[2])
+    errors = (
+        check_ntuples(sys.argv[1])
+        + check_provenance(sys.argv[1])
+        + check_histograms(sys.argv[2])
+    )
     for error in errors:
         print(error, file=sys.stderr)
     sys.stdout.flush()

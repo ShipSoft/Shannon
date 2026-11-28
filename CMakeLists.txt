@@ -83,11 +83,16 @@ target_link_libraries(
     PRIVATE
         phlex::module
         SHiP::DataModel
+        SHiP::DataModelIO
         ROOT::Hist
         ROOT::RIO
         ROOT::ROOTHistUtil
         ROOT::ROOTNTuple
         spdlog::spdlog
+)
+target_compile_definitions(
+    digitised_output_module
+    PRIVATE SHANNON_VERSION="${PROJECT_VERSION}"
 )
 
 # Driver plugin: one "spill" data cell per entry of the input RNTuple
