@@ -1,6 +1,8 @@
+// The output module records the job in the file's provenance: the whole
+// configuration (run_info) and the input, whose own provenance it copies.
 local input_file = '../aegir/fixed_target_mt_output.root';
 local ntuple_name = 'events';
-{
+local workflow = {
   stage: 'digitisation',
   driver: {
     cpp: 'rntuple_entries_driver',
@@ -34,6 +36,15 @@ local ntuple_name = 'events';
     output: {
       cpp: 'digitised_output_module',
       rntuple_file: 'digitised_hits.root',
+    },
+  },
+};
+
+workflow + {
+  modules+: {
+    output+: {
+      run_info: std.manifestJsonMinified(workflow),
+      input_files: [workflow.sources.rntuple_source.input_file],
     },
   },
 }
