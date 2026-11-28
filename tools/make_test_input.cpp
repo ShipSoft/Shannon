@@ -8,17 +8,15 @@
 // (sim_particles + sim_hits per event), with hits covering all detector
 // IDs, so the digitisation workflow can run without Geant4 or aegir.
 
-#include <ROOT/RFile.hxx>
 #include <ROOT/RNTupleModel.hxx>
 #include <ROOT/RNTupleWriter.hxx>
-#include <TObjString.h>
 
 #include <SHiP/EventHeader.hpp>
 #include <SHiP/SimHit.hpp>
 #include <SHiP/SimParticle.hpp>
 #include <SHiP/detectors/detector_id.hpp>
+#include <SHiP/io/Provenance.hpp>
 #include <SHiP/random/philox_rng.hpp>
-#include <boost/json.hpp>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
@@ -80,21 +78,18 @@ int main(int argc, char* argv[]) {
         }
         writer->Fill();
     }
-    writer.reset();
-    boost::json::object const summary{
-        {"schema_version", 1},
-        {"producer", "aegir"},
-        {"mode", "MC"},
-        {"filter_empty", true},
-        {"n_events_requested", n_events},
-        {"n_events_processed", n_events},
-        {"n_events_written", n_events},
-        {"max_event_number_saved", static_cast<std::int64_t>(n_events) - 1},
-    };
+    writer.reset();  // commits "events"; provenance is appended afterwards
 
-    auto file = ROOT::Experimental::RFile::Update(filename);
-    TObjString const json{boost::json::serialize(summary).c_str()};
-    file->Put("file_summary", json);
+    // A stand-in for the record aegir writes, so the smoke test can check that
+    // digitisation copies its input's provenance. One event per PoT.
+    auto job = SHiP::io::make_job_provenance("make_test_input");
+    job.n_events_processed = n_events;
+    job.n_events_written = n_events;
+    job.n_events_requested = n_events;
+    job.pot = static_cast<double>(n_events);
+    job.sum_weights = static_cast<double>(n_events);
+    job.sum_weights2 = static_cast<double>(n_events);
+    SHiP::io::write_provenance(filename, job, {});
 
     std::printf("Wrote %lu events to %s\n", n_events, filename.c_str());
     return 0;
