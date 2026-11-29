@@ -1,4 +1,6 @@
-{
+// The output module records the job in the file's provenance: the whole
+// configuration (run_info) and the input, whose own provenance it copies.
+local workflow = {
   stage: 'digitisation',
   driver: {
     cpp: 'generate_layers',
@@ -29,6 +31,15 @@
       histo_file: 'smoke_digi_validation.root',
       creator: 'digitise_hits',
       layer: 'spill',
+    },
+  },
+};
+
+workflow + {
+  modules+: {
+    digitised_output+: {
+      run_info: std.manifestJsonMinified(workflow),
+      input_files: [workflow.sources.rntuple_source.input_file],
     },
   },
 }

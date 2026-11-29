@@ -33,13 +33,19 @@
 #include <SHiP/detectors/StrawTubesHit.hpp>
 #include <SHiP/detectors/TimeDetHit.hpp>
 #include <SHiP/detectors/UBTHit.hpp>
+#include <SHiP/io/Provenance.hpp>
+#include <atomic>
+#include <boost/json.hpp>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <oneapi/tbb/enumerable_thread_specific.h>
+#include <optional>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
@@ -134,10 +140,133 @@ class TypedHitWriter {
     tbb::enumerable_thread_specific<FillState> states_;
 };
 
+// What the workflow tells the output module about the job, for its provenance
+// record. phlex gives a module only its own configuration block, so anything
+// from the rest of the job reaches it through here.
+struct ProvenanceConfig {
+    // The whole job configuration as JSON.
+    std::string run_info;
+    // The simulation files the job digitised; their provenance is copied into
+    // this file's ancestors.
+    std::vector<std::string> input_files;
+    // Protons on target, if the inputs do not all say.
+    std::optional<double> pot;
+    // Files the job depends on, by role; hashed when the record is written.
+    std::map<std::string, std::string> external_files;
+};
+
+// Seeds the configuration sets: every `seed` or `*_seed` integer of a source
+// or module block, keyed by block name, or by "<block>.<key>" for a `*_seed`.
+std::map<std::string, std::uint64_t> configured_seeds(std::string const& run_info) {
+    std::map<std::string, std::uint64_t> seeds;
+    if (run_info.empty()) {
+        return seeds;
+    }
+    auto const job = boost::json::parse(run_info);
+    if (!job.is_object()) {
+        return seeds;
+    }
+    for (auto const& group : job.as_object()) {
+        if (!group.value().is_object()) {
+            continue;
+        }
+        for (auto const& block : group.value().as_object()) {
+            if (!block.value().is_object()) {
+                continue;
+            }
+            for (auto const& member : block.value().as_object()) {
+                std::string_view const key = member.key();
+                bool const is_seed = key == "seed" || key.ends_with("_seed");
+                if (!is_seed || !(member.value().is_int64() || member.value().is_uint64())) {
+                    continue;
+                }
+                std::string name{block.key()};
+                if (key != "seed") {
+                    name += '.';
+                    name += key;
+                }
+                seeds.emplace(std::move(name), member.value().to_number<std::uint64_t>());
+            }
+        }
+    }
+    return seeds;
+}
+
+// Writes the provenance record (SHiP::JobProvenance) when destroyed. A
+// HitRNTupleWriter declares it first, so it outlives the RNTuple writers and
+// the file, and the record is appended once the hits are committed. The
+// counts are data cells of the configured layer (spills, by default).
+class ProvenanceOnClose {
+   public:
+    ProvenanceOnClose(std::string filename, ProvenanceConfig config)
+        : filename_{std::move(filename)}, config_{std::move(config)} {}
+
+    ProvenanceOnClose(ProvenanceOnClose const&) = delete;
+    ProvenanceOnClose& operator=(ProvenanceOnClose const&) = delete;
+    ProvenanceOnClose(ProvenanceOnClose&&) = delete;
+    ProvenanceOnClose& operator=(ProvenanceOnClose&&) = delete;
+
+    void count_cell() { cells_.fetch_add(1, std::memory_order_relaxed); }
+
+    ~ProvenanceOnClose() noexcept {
+        try {
+            write();
+        } catch (std::exception const& e) {
+            try {
+                spdlog::error("digitised_output_module: failed to write provenance to '{}': {}",
+                              filename_, e.what());
+            } catch (...) {
+                (void)std::fputs("digitised_output_module: logging an error failed\n", stderr);
+            }
+        }
+    }
+
+   private:
+    void write() const {
+        auto job = SHiP::io::make_job_provenance("Shannon");
+        job.versions.emplace("shannon", SHANNON_VERSION);
+        job.config = config_.run_info;
+        job.seeds = configured_seeds(config_.run_info);
+        job.external_files = config_.external_files;
+        for (auto const& [role, path] : config_.external_files) {
+            job.external_md5.emplace(role, SHiP::io::file_md5(path));
+        }
+
+        std::vector<SHiP::JobProvenance> ancestors;
+        std::vector<SHiP::JobProvenance> parents;
+        for (auto const& input : config_.input_files) {
+            auto const provenance = SHiP::io::read_provenance(input);
+            if (provenance.jobs.empty()) {
+                spdlog::warn("digitised_output_module: input '{}' has no provenance", input);
+            }
+            parents.insert(parents.end(), provenance.jobs.begin(), provenance.jobs.end());
+            SHiP::io::add_input(job, ancestors, input, provenance);
+        }
+        // The PoT the digitised sample corresponds to is that of its inputs;
+        // the configuration can supply it for inputs that do not record it.
+        job.pot = config_.pot;
+        if (!job.pot) {
+            job.pot = SHiP::io::sum_counts(parents).pot;
+        }
+
+        auto const cells = cells_.load();
+        job.n_events_processed = cells;
+        job.n_events_written = cells;
+
+        SHiP::io::write_provenance(filename_, job, ancestors);
+        spdlog::info("digitised_output_module: wrote provenance to '{}'", filename_);
+    }
+
+    std::string filename_;
+    ProvenanceConfig config_;
+    std::atomic<std::uint64_t> cells_{0};
+};
+
 class HitRNTupleWriter {
    public:
-    explicit HitRNTupleWriter(std::string const& filename)
-        : file_service_{filename},
+    HitRNTupleWriter(std::string const& filename, ProvenanceConfig provenance)
+        : provenance_{filename, std::move(provenance)},
+          file_service_{filename},
           calo_{file_service_, "calorimeter_hits"},
           sbt_{file_service_, "sbt_hits"},
           straw_{file_service_, "straw_tubes_hits"},
@@ -146,7 +275,10 @@ class HitRNTupleWriter {
           simhits_{file_service_, "sim_hits"},
           simparticles_{file_service_, "sim_particles"} {}
 
+    // Every data cell carries each collection once; the calorimeter's is
+    // the one counted.
     void write_calo(std::vector<SHiP::CaloHit> const& hits) {
+        provenance_.count_cell();
         for (auto const& hit : hits) {
             calo_.write(hit);
         }
@@ -189,7 +321,10 @@ class HitRNTupleWriter {
     }
 
    private:
-    // Declared first so it is destroyed last.
+    // Declared first so it is destroyed last: it appends the provenance once
+    // the RNTuple writers have committed and the file is closed.
+    ProvenanceOnClose provenance_;
+    // Destroyed after the writers, which commit into it.
     RNTupleFileService file_service_;
 
     TypedHitWriter<SHiP::CaloHit> calo_;
@@ -446,7 +581,19 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
         return;
     }
 
-    auto const writer = m.make<HitRNTupleWriter>(rntuple_file);
+    // What goes into the provenance record beyond the counts; phlex gives a
+    // module only its own block, so the workflow passes these on.
+    ProvenanceConfig provenance{
+        .run_info = config.get<std::string>("run_info", std::string{}),
+        .input_files = config.get<std::vector<std::string>>("input_files", {}),
+        .pot = config.get_if_present<double>("pot"),
+        .external_files = config.get<std::map<std::string, std::string>>("external_files", {}),
+    };
+    if (provenance.pot && !(*provenance.pot > 0.0)) {
+        throw std::runtime_error("digitised_output_module: pot must be positive");
+    }
+
+    auto const writer = m.make<HitRNTupleWriter>(rntuple_file, std::move(provenance));
 
     writer.observe("write_calo_hits", &HitRNTupleWriter::write_calo, concurrency::unlimited)
         .input_family(selector("calorimeter_hits"));
