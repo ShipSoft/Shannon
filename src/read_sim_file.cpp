@@ -17,12 +17,11 @@
 #include <ROOT/RNTupleReader.hxx>
 #include <ROOT/RNTupleView.hxx>
 #include <TFile.h>
-#include <TObjString.h>
 
 #include <SHiP/SimHit.hpp>
 #include <SHiP/SimParticle.hpp>
+#include <SHiP/io/Provenance.hpp>
 #include <SHiP/random/philox_rng.hpp>
-#include <boost/json.hpp>
 #include <cmath>
 #include <concepts>
 #include <cstdint>
@@ -64,44 +63,25 @@ void register_time_provider(auto& m, std::shared_ptr<TimeGen> gen,
         .output_product("rntuple_source", "time", layer);
 }
 
+// The number of events aegir processed for the file, summed over its
+// provenance records: one per job, so a file merged with hadd has several.
+// nullopt for files written before aegir recorded provenance.
 std::optional<double> read_pot_from_summary(std::string const& filename) {
-    std::unique_ptr<TFile> file{TFile::Open(filename.c_str(), "READ")};
-    if (!file || file->IsZombie()) {
-        throw std::runtime_error("cannot open " + filename);
+    auto const provenance = SHiP::io::read_provenance(filename);
+    if (provenance.jobs.empty()) {
+        return std::nullopt;
+    }
+    auto const totals = SHiP::io::sum_counts(provenance.jobs);
+
+    // Written can equal processed when nothing was filtered.
+    if (totals.n_events_written > totals.n_events_processed) {
+        throw std::runtime_error("provenance of " + filename + ": n_events_written (" +
+                                 std::to_string(totals.n_events_written) +
+                                 ") exceeds n_events_processed (" +
+                                 std::to_string(totals.n_events_processed) + ")");
     }
 
-    const auto* json = file->Get<TObjString>("file_summary");
-    if (!json) {
-        return std::nullopt;  // older aegir file, no summary
-    }
-
-    auto const summary = boost::json::parse(json->GetString().Data()).as_object();
-    if (summary.at("schema_version").to_number<int>() != 1) {
-        throw std::runtime_error("unsupported file_summary schema_version");
-    }
-
-    auto const n_processed = summary.at("n_events_processed").to_number<std::uint64_t>();
-    auto const n_written = summary.at("n_events_written").to_number<std::uint64_t>();
-    // null when no event was written.
-    auto const& max_id_value = summary.at("max_event_number_saved");
-    auto const max_id = max_id_value.is_null()
-                            ? std::nullopt
-                            : std::optional{max_id_value.to_number<std::int64_t>()};
-
-    // Written can equal generated when nothing was filtered.
-    if (n_written > n_processed) {
-        throw std::runtime_error("file_summary: n_events_written (" + std::to_string(n_written) +
-                                 ") exceeds n_events_processed (" + std::to_string(n_processed) +
-                                 ")");
-    }
-    // Event ids are 0-based, so the largest valid id is n_processed - 1.
-    if (max_id && std::cmp_greater_equal(*max_id, n_processed)) {
-        throw std::runtime_error("file_summary: max_event_number_saved (" +
-                                 std::to_string(*max_id) + ") is not below n_events_processed (" +
-                                 std::to_string(n_processed) + ")");
-    }
-
-    return static_cast<double>(n_processed);
+    return static_cast<double>(totals.n_events_processed);
 }
 
 // Reproducibility is opt-in, as in aegir: without a configured time_seed, draw
@@ -184,18 +164,18 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     auto const pot_from_file = read_pot_from_summary(input_file);
     auto const pot_from_cfg = config.get_if_present<double>("pot");
     if (!pot_from_file && !pot_from_cfg) {
-        throw std::invalid_argument("no file_summary in input and no 'pot' in config");
+        throw std::invalid_argument("no provenance in input and no 'pot' in config");
     }
 
     // Config takes precedence for the simulated time, but a warning just in case
     if (pot_from_file && pot_from_cfg && *pot_from_file != *pot_from_cfg) {
         spdlog::warn(
-            "read_sim_file: config pot ({}) disagrees with file_summary of '{}' ({}); "
-            "using config for the simulated time, file_summary for the number of events",
+            "read_sim_file: config pot ({}) disagrees with the provenance of '{}' ({}); "
+            "using config for the simulated time, provenance for the number of events",
             *pot_from_cfg, input_file, *pot_from_file);
     }
 
-    // file_summary doesn't say what kind of source made the sample, so a
+    // The event count doesn't say what kind of source made the sample, so a
     // particle-gun file without a config pot can't be told apart from a PoT one.
     if (!pot_from_cfg) {
         spdlog::warn(
