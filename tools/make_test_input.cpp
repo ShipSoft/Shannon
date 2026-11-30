@@ -11,9 +11,11 @@
 #include <ROOT/RNTupleModel.hxx>
 #include <ROOT/RNTupleWriter.hxx>
 
+#include <SHiP/EventHeader.hpp>
 #include <SHiP/SimHit.hpp>
 #include <SHiP/SimParticle.hpp>
 #include <SHiP/detectors/detector_id.hpp>
+#include <SHiP/io/Provenance.hpp>
 #include <SHiP/random/philox_rng.hpp>
 #include <cstdint>
 #include <cstdio>
@@ -24,15 +26,16 @@
 int main(int argc, char* argv[]) {
     std::string const filename = argc > 1 ? argv[1] : "smoke_input.root";
     auto const n_events = argc > 2 ? std::stoul(argv[2]) : 10UL;
-    // The event loop counts (and seeds the RNG) with a uint32_t.
-    if (n_events > std::numeric_limits<std::uint32_t>::max()) {
-        std::fprintf(stderr, "n_events out of range: %lu\n", n_events);
+
+    if (n_events == 0) {
+        std::fprintf(stderr, "n_events must be at least 1\n");
         return 1;
     }
-
     auto model = ROOT::RNTupleModel::Create();
     auto const particles = model->MakeField<std::vector<SHiP::SimParticle>>("sim_particles");
     auto const hits = model->MakeField<std::vector<SHiP::SimHit>>("sim_hits");
+    auto const header = model->MakeField<SHiP::EventHeader>("event_header");
+    auto const evt_number = model->MakeField<std::uint64_t>("event_number");
     auto writer = ROOT::RNTupleWriter::Recreate(std::move(model), "events", filename);
 
     constexpr SHiP::detector_id detectors[] = {
@@ -40,11 +43,13 @@ int main(int argc, char* argv[]) {
         SHiP::detector_id::StrawTubes, SHiP::detector_id::Calorimeter,
         SHiP::detector_id::TimingDetector};
 
-    for (std::uint32_t event = 0; event < n_events; ++event) {
+    for (std::uint64_t event = 0; event < n_events; ++event) {
         SHiP::random::PhiloxRng rng{0, 0x7E57DA7A, event};
 
         particles->clear();
         hits->clear();
+        *header = SHiP::EventHeader{};
+        *evt_number = event;
 
         auto const n_tracks = 1 + static_cast<int>(rng.uniform(0.0, 3.0));
         for (int track = 0; track < n_tracks; ++track) {
@@ -73,6 +78,18 @@ int main(int argc, char* argv[]) {
         }
         writer->Fill();
     }
+    writer.reset();  // commits "events"; provenance is appended afterwards
+
+    // A stand-in for the record aegir writes, so the smoke test can check that
+    // digitisation copies its input's provenance. One event per PoT.
+    auto job = SHiP::io::make_job_provenance("make_test_input");
+    job.n_events_processed = n_events;
+    job.n_events_written = n_events;
+    job.n_events_requested = n_events;
+    job.pot = static_cast<double>(n_events);
+    job.sum_weights = static_cast<double>(n_events);
+    job.sum_weights2 = static_cast<double>(n_events);
+    SHiP::io::write_provenance(filename, job, {});
 
     std::printf("Wrote %lu events to %s\n", n_events, filename.c_str());
     return 0;
