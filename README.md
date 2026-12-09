@@ -5,6 +5,8 @@ digitised hit collections, which [Trout](../trout/index.md) then reconstructs.
 
 Repository: [ShipSoft/Shannon](https://github.com/ShipSoft/Shannon)
 
+User documentation: [Shannon page](https://shipsoft.github.io/Documentation/shannon/) of the SHiP software documentation
+
 API reference: [Doxygen](https://shipsoft.github.io/Shannon/)
 
 ## How it works
