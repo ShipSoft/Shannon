@@ -10,7 +10,6 @@
 #include <SHiP/shannon/spill.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
-#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -62,7 +61,7 @@ bool same_event(SHiP::shannon::DigitisedEvent const& lhs,
                 SHiP::shannon::DigitisedEvent const& rhs) {
     auto const& a = lhs.hits;
     auto const& b = rhs.hits;
-    if (lhs.outside_spill != rhs.outside_spill) {
+    if (lhs.diagnostics != rhs.diagnostics) {
         return false;
     }
     return same_hits(std::get<0>(a), std::get<0>(b)) && same_hits(std::get<1>(a), std::get<1>(b)) &&
@@ -122,11 +121,65 @@ TEST_CASE("the smearing is a function of the seed and the event key", "[digitise
         reference, SHiP::shannon::digitise_event(sim_hits, time_offset, seed + 1, event_key)));
 }
 
-TEST_CASE("a hit with an unknown detector id is rejected", "[digitise]") {
+TEST_CASE("the diagnostics count the simulated hits", "[digitise]") {
+    auto const sim_hits = make_event();
+    auto const event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+    CHECK(event.diagnostics == SHiP::shannon::DigitisationDiagnostics{.simulated_hits = 10});
+    CHECK(event.diagnostics.rejected() == 0);
+}
+
+TEST_CASE("a hit with an unknown detector id is counted and left out", "[digitise]") {
+    auto sim_hits = make_event();
+    auto const reference = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+
+    // Appended after the valid hits, so the valid hits see the same draws.
+    sim_hits.push_back(make_hit(SHiP::detector_id::StrawTubes, 0));
+    sim_hits.back().detector_id = 99;
+    sim_hits.push_back(sim_hits.back());
+
+    auto const event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+    CHECK(event.diagnostics.simulated_hits == 12);
+    CHECK(event.diagnostics.unknown_detector == 2);
+    CHECK(event.diagnostics.rejected() == 2);
+    CHECK(std::get<2>(event.hits).size() == 2);
+    auto valid_only = event;
+    valid_only.diagnostics = reference.diagnostics;
+    CHECK(same_event(reference, valid_only));
+}
+
+TEST_CASE("a rejected hit draws no random numbers", "[digitise]") {
+    auto sim_hits = make_event();
+    auto const reference = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+
+    auto unknown = make_hit(SHiP::detector_id::StrawTubes, 0);
+    unknown.detector_id = 99;
+    sim_hits.insert(sim_hits.begin(), unknown);
+
+    auto event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+    CHECK(event.diagnostics.unknown_detector == 1);
+    event.diagnostics = reference.diagnostics;
+    CHECK(same_event(reference, event));
+}
+
+TEST_CASE("a hit with an unknown detector id is not also counted as outside the spill",
+          "[digitise][spill]") {
     std::vector<SHiP::SimHit> sim_hits{make_hit(SHiP::detector_id::StrawTubes, 0)};
     sim_hits[0].detector_id = 99;
-    CHECK_THROWS_AS(SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key),
-                    std::runtime_error);
+    sim_hits[0].time = 1e13;
+
+    auto const event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key,
+                                                     SHiP::shannon::SpillWindow{1000.0});
+    CHECK(event.diagnostics.unknown_detector == 1);
+    CHECK(event.diagnostics.outside_spill == 0);
+}
+
+TEST_CASE("diagnostics add up", "[digitise]") {
+    SHiP::shannon::DigitisationDiagnostics total;
+    total += {.simulated_hits = 10, .unknown_detector = 2, .outside_spill = 1};
+    total += {.simulated_hits = 5, .unknown_detector = 3, .outside_spill = 4};
+    CHECK(total == SHiP::shannon::DigitisationDiagnostics{
+                       .simulated_hits = 15, .unknown_detector = 5, .outside_spill = 5});
+    CHECK(total.rejected() == 5);
 }
 
 TEST_CASE("without a spill window no hit is left out", "[digitise][spill]") {
@@ -134,7 +187,7 @@ TEST_CASE("without a spill window no hit is left out", "[digitise][spill]") {
     sim_hits[3].time = 1e13;  // a late radioactive decay
 
     auto const event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
-    CHECK(event.outside_spill == 0);
+    CHECK(event.diagnostics.outside_spill == 0);
     CHECK(std::get<3>(event.hits).size() == 2);
 }
 
@@ -147,7 +200,7 @@ TEST_CASE("hits outside the spill window are left out and counted", "[digitise][
 
     auto const event =
         SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key, window);
-    CHECK(event.outside_spill == 2);
+    CHECK(event.diagnostics.outside_spill == 2);
     auto const& [ubt, sbt, straws, calo, timing] = event.hits;
     CHECK(ubt.size() == 1);
     CHECK(sbt.size() == 2);
@@ -173,10 +226,10 @@ TEST_CASE("the spill window applies to the time on the spill's time axis", "[dig
     // The hits are at 12.5 ns: inside the window in an event at the start of
     // the spill, outside it in an event placed after the spill's end.
     auto const early = SHiP::shannon::digitise_event(sim_hits, 0.0, seed, event_key, window);
-    CHECK(early.outside_spill == 0);
+    CHECK(early.diagnostics.outside_spill == 0);
     auto const late = SHiP::shannon::digitise_event(sim_hits, SHiP::shannon::spill_time_ns + 2000.0,
                                                     seed, event_key, window);
-    CHECK(late.outside_spill == sim_hits.size());
+    CHECK(late.diagnostics.outside_spill == sim_hits.size());
     CHECK(std::get<0>(late.hits).empty());
 }
 

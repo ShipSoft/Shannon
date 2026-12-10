@@ -21,6 +21,7 @@
 #include <SHiP/random/philox_rng.hpp>
 #include <SHiP/shannon/spill.hpp>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <variant>
@@ -37,22 +38,58 @@ using DigitisedHits = std::tuple<std::vector<::SHiP::UBTHit>, std::vector<::SHiP
                                  std::vector<::SHiP::StrawTubesHit>, std::vector<::SHiP::CaloHit>,
                                  std::vector<::SHiP::TimeDetHit>>;
 
+/// Why a simulated hit could not be digitised.
+enum class DigitisationError : std::uint8_t {
+    unknown_detector,  ///< The hit's detector id has no digitiser.
+};
+
+/// What happened to the simulated hits of an event, or of a whole job.
+///
+/// Returned next to the digitised hits of every event and summed over the job,
+/// so that no hit is left out without being accounted for.
+struct DigitisationDiagnostics {
+    std::uint64_t simulated_hits{0};    ///< Simulated hits looked at.
+    std::uint64_t unknown_detector{0};  ///< Hits whose detector id has no digitiser.
+    std::uint64_t outside_spill{0};  ///< Hits left out because they are outside the spill window.
+
+    bool operator==(DigitisationDiagnostics const&) const = default;
+
+    DigitisationDiagnostics& operator+=(DigitisationDiagnostics const& other) noexcept {
+        simulated_hits += other.simulated_hits;
+        unknown_detector += other.unknown_detector;
+        outside_spill += other.outside_spill;
+        return *this;
+    }
+
+    /// Count one hit that was rejected for the given reason.
+    void record(DigitisationError error) noexcept {
+        if (error == DigitisationError::unknown_detector) {
+            ++unknown_detector;
+        }
+    }
+
+    /// Number of simulated hits that could not be digitised. Hits outside the
+    /// spill window are left out on request and are not counted here.
+    [[nodiscard]] std::uint64_t rejected() const noexcept { return unknown_detector; }
+};
+
 /// The result of digitising one event.
 struct DigitisedEvent {
     DigitisedHits hits;
-    /// Simulated hits left out because they are outside the spill window.
-    std::uint64_t outside_spill{0};
+    DigitisationDiagnostics diagnostics;
 };
 
 /// Digitise one simulated hit with the model of the detector it belongs to.
 ///
 /// @param event_time_offset  Time added to the hit, in ns.
-/// @param rng                Stream the smearing draws from.
-/// @throws std::runtime_error if the hit's detector id has no digitiser.
-[[nodiscard]] DigitisedHit digitise_hit(::SHiP::SimHit const& hit, double event_time_offset,
-                                        SHiP::random::PhiloxRng& rng);
+/// @param rng                Stream the smearing draws from. Nothing is drawn
+///                           when the hit is rejected.
+[[nodiscard]] std::expected<DigitisedHit, DigitisationError> digitise_hit(
+    ::SHiP::SimHit const& hit, double event_time_offset, SHiP::random::PhiloxRng& rng);
 
 /// Digitise the hits of one event in order, drawing from @p rng.
+///
+/// A hit that cannot be digitised is left out and counted in the diagnostics.
 ///
 /// With a @p window, a hit whose time on the spill's time axis is outside it
 /// is left out and counted. Such a hit still draws its random numbers, so

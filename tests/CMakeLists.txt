@@ -26,3 +26,11 @@ catch_discover_tests(global_event_rank_test)
 add_executable(test_digitise test_digitise.cpp)
 target_link_libraries(test_digitise PRIVATE shannon_core Catch2::Catch2WithMain)
 catch_discover_tests(test_digitise)
+
+# Runs the workflow on an input with hits of an unknown detector id.
+add_test(
+    NAME unknown_detector
+    COMMAND
+        "${PROJECT_SOURCE_DIR}/scripts/unknown_detector.sh"
+        "${PROJECT_BINARY_DIR}"
+)
