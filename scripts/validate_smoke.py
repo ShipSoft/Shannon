@@ -6,7 +6,8 @@
 """Validate the smoke-test outputs of the digitisation workflow.
 
 Checks that the digitised-output file contains all per-detector RNTuples and
-that the validation file contains all histograms, each with entries.
+that the validation file contains all histograms, each with entries; and that
+its provenance records the job and copies the input's record as its ancestor.
 """
 
 import os
@@ -47,6 +48,39 @@ def check_ntuples(path):
     return errors
 
 
+N_SPILLS = 10  # driver total in workflows/smoke.jsonnet
+SEED = 42  # digitise_hits seed in workflows/smoke.jsonnet
+
+
+def check_provenance(path):
+    ROOT.gSystem.Load("libSHiPDataModelIO")
+    ROOT.gInterpreter.Declare('#include "SHiP/io/Provenance.hpp"')
+    provenance = ROOT.SHiP.io.read_provenance(path)
+    if provenance.jobs.size() != 1:
+        return [f"provenance: expected 1 job record, got {provenance.jobs.size()}"]
+    if provenance.ancestors.size() != 1:
+        return [f"provenance: expected 1 ancestor, got {provenance.ancestors.size()}"]
+    job = provenance.jobs[0]
+    parent = provenance.ancestors[0]
+    errors = []
+
+    def expect(name, got, want):
+        if got != want:
+            errors.append(f"provenance {name}: got {got!r}, expected {want!r}")
+
+    expect("producer", str(job.producer), "Shannon")
+    expect("ancestor producer", str(parent.producer), "make_test_input")
+    expect("parents", [str(u) for u in job.parent_job_uuids], [str(parent.job_uuid)])
+    expect("input_files", [str(f) for f in job.input_files], ["smoke_input.root"])
+    expect("n_events_written", int(job.n_events_written), N_SPILLS)
+    expect("pot", job.pot.value() if job.pot.has_value() else None, float(N_SPILLS))
+    seed = job.seeds["digitise_hits"] if job.seeds.count("digitise_hits") else None
+    expect("seeds[digitise_hits]", seed, SEED)
+    if not job.versions.count("shannon"):
+        errors.append("provenance versions: no 'shannon'")
+    return errors
+
+
 def check_histograms(path):
     try:
         file = ROOT.TFile.Open(path)
@@ -68,7 +102,11 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         print(f"usage: {sys.argv[0]} <digi_output.root> <validation.root>", file=sys.stderr)
         sys.exit(2)
-    errors = check_ntuples(sys.argv[1]) + check_histograms(sys.argv[2])
+    errors = (
+        check_ntuples(sys.argv[1])
+        + check_provenance(sys.argv[1])
+        + check_histograms(sys.argv[2])
+    )
     for error in errors:
         print(error, file=sys.stderr)
     sys.stdout.flush()
