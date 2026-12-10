@@ -23,6 +23,7 @@
 #include <SHiP/SimParticle.hpp>
 #include <SHiP/io/Provenance.hpp>
 #include <SHiP/random/philox_rng.hpp>
+#include <SHiP/shannon/streams.hpp>
 #include <cmath>
 #include <concepts>
 #include <cstdint>
@@ -39,7 +40,6 @@
 
 using namespace phlex;
 using namespace phlex::experimental::literals;
-constexpr std::uint32_t time_offset_stream = 0x71BD91A0;
 
 namespace {
 template <typename T>
@@ -250,7 +250,8 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
         m.provide(
              "provide_time",
              [time_seed, high_time](data_cell_index const& id) -> double {
-                 SHiP::random::PhiloxRng rng{time_seed, time_offset_stream, id.number()};
+                 SHiP::random::PhiloxRng rng{time_seed, SHiP::shannon::streams::time_offset,
+                                             id.number()};
                  return rng.uniform53(0.0, high_time);
              },
              concurrency::unlimited)
@@ -292,16 +293,16 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     }
 
     if (time_gen_mode == "approximate") {
-        register_time_provider(m,
-                               std::make_shared<approx_sorted_random>(time_seed, time_offset_stream,
-                                                                      high_time, n_events),
-                               std::move(evt_number_reader), std::move(evt_number_view), rank,
-                               layer);
+        register_time_provider(
+            m,
+            std::make_shared<approx_sorted_random>(time_seed, SHiP::shannon::streams::time_offset,
+                                                   high_time, n_events),
+            std::move(evt_number_reader), std::move(evt_number_view), rank, layer);
     } else {
         register_time_provider(
             m,
-            std::make_shared<sorted_random>(time_seed, time_offset_stream, high_time, n_events,
-                                            max_group_size, time_cache_depth),
+            std::make_shared<sorted_random>(time_seed, SHiP::shannon::streams::time_offset,
+                                            high_time, n_events, max_group_size, time_cache_depth),
             std::move(evt_number_reader), std::move(evt_number_view), std::move(rank), layer);
     }
 }

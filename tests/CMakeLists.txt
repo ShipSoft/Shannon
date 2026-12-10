@@ -1,13 +1,13 @@
+# SPDX-FileCopyrightText: 2026 CERN for the benefit of the SHiP Collaboration
+#
+# SPDX-License-Identifier: LGPL-3.0-or-later
+
 include(Catch)
 
 add_executable(gaussian_smearer_test gaussian_smearer_test.cpp)
-target_include_directories(
-    gaussian_smearer_test
-    PRIVATE "${PROJECT_SOURCE_DIR}/src"
-)
 target_link_libraries(
     gaussian_smearer_test
-    PRIVATE SHiP::DataModel SHiP::Random Catch2::Catch2WithMain
+    PRIVATE shannon_core Catch2::Catch2WithMain
 )
 catch_discover_tests(gaussian_smearer_test)
 
@@ -18,3 +18,7 @@ target_include_directories(
 )
 target_link_libraries(global_event_rank_test PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(global_event_rank_test)
+
+add_executable(test_digitise test_digitise.cpp)
+target_link_libraries(test_digitise PRIVATE shannon_core Catch2::Catch2WithMain)
+catch_discover_tests(test_digitise)

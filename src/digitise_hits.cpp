@@ -5,98 +5,23 @@
 // digitise_hits.cpp — Phlex module plugin
 //
 // Digitises simulated hits into per-detector reconstructed hit collections.
-// A fresh counter-based RNG is seeded per event from (seed, event number),
-// so results are reproducible under full concurrency.
+// The digitisation itself is SHiP::shannon::digitise_event; this file reads
+// the configuration and registers it. The random numbers are keyed by
+// (seed, event number), so results are reproducible under full concurrency.
 
 #include "ShannonConfig.h"
 #include "phlex/core/product_selector.hpp"
 #include "phlex/model/data_cell_index.hpp"
 #include "phlex/module.hpp"
 
-#include <tuple>
-#include <type_traits>
-
 #include <SHiP/SimHit.hpp>
-#include <SHiP/detectors/CaloHit.hpp>
-#include <SHiP/detectors/SBTHit.hpp>
-#include <SHiP/detectors/StrawTubesHit.hpp>
-#include <SHiP/detectors/TimeDetHit.hpp>
-#include <SHiP/detectors/UBTHit.hpp>
-#include <SHiP/detectors/detector_id.hpp>
-#include <SHiP/random/philox_rng.hpp>
+#include <SHiP/shannon/digitise.hpp>
 #include <cstdint>
-#include <detectors/calorimeter.hpp>
-#include <detectors/straw_tubes.hpp>
-#include <detectors/surround_tagger.hpp>
-#include <detectors/timing_detector.hpp>
-#include <detectors/upstream_tagger.hpp>
 #include <stdexcept>
 #include <string>
-#include <utility>
-#include <variant>
 #include <vector>
 
 using namespace phlex;
-
-namespace {
-
-// Stream selectors separating different draws on the same seed (cf.
-// PhiloxRng's key_hi parameter) so they're uncorrelated.
-constexpr std::uint32_t digitise_stream = 0xD161715E;
-
-using DigitisedHit = std::variant<::SHiP::UBTHit, ::SHiP::SBTHit, ::SHiP::StrawTubesHit,
-                                  ::SHiP::CaloHit, ::SHiP::TimeDetHit>;
-
-using DigitisedHits = std::tuple<std::vector<::SHiP::UBTHit>, std::vector<::SHiP::SBTHit>,
-                                 std::vector<::SHiP::StrawTubesHit>, std::vector<::SHiP::CaloHit>,
-                                 std::vector<::SHiP::TimeDetHit>>;
-
-class Digitiser {
-   public:
-    [[nodiscard]]
-    DigitisedHits operator()(std::vector<::SHiP::SimHit> const& sim_hits, double event_time_offset,
-                             SHiP::random::PhiloxRng& rng) const {
-        DigitisedHits result;
-        for (auto const& sim_hit : sim_hits) {
-            std::visit(
-                [&result](auto&& concrete_hit) {
-                    using Hit = std::remove_cvref_t<decltype(concrete_hit)>;
-                    std::get<std::vector<Hit>>(result).push_back(
-                        std::forward<decltype(concrete_hit)>(concrete_hit));
-                },
-                digitise(sim_hit, event_time_offset, rng));
-        }
-        return result;
-    }
-
-    [[nodiscard]]
-    DigitisedHit digitise(::SHiP::SimHit const& hit, double event_time_offset,
-                          SHiP::random::PhiloxRng& rng) const {
-        switch (static_cast<SHiP::detector_id>(hit.detector_id)) {
-            case SHiP::detector_id::UpstreamTagger:
-                return upstream_tagger_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::SurroundTagger:
-                return surround_tagger_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::StrawTubes:
-                return straw_tubes_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::Calorimeter:
-                return calorimeter_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::TimingDetector:
-                return timing_detector_.digitise(hit, event_time_offset, rng);
-        }
-        throw std::runtime_error{"No digitiser registered for detector ID " +
-                                 std::to_string(hit.detector_id)};
-    }
-
-   private:
-    SHiP::shannon::UpstreamTagger upstream_tagger_;
-    SHiP::shannon::SurroundTagger surround_tagger_;
-    SHiP::shannon::StrawTubes straw_tubes_;
-    SHiP::shannon::Calorimeter calorimeter_;
-    SHiP::shannon::TimingDetector timing_detector_;
-};
-
-}  // namespace
 
 PHLEX_REGISTER_ALGORITHMS(m, config) {
     printVersion();
@@ -112,11 +37,9 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
 
     m.transform(
          "digitise_hits",
-         [seed, digitiser = Digitiser{}](data_cell_index const& id,
-                                         std::vector<::SHiP::SimHit> const& sim_hits,
-                                         double const event_time_offset) {
-             SHiP::random::PhiloxRng rng{seed, digitise_stream, id.number()};
-             return digitiser(sim_hits, event_time_offset, rng);
+         [seed](data_cell_index const& id, std::vector<::SHiP::SimHit> const& sim_hits,
+                double const event_time_offset) {
+             return SHiP::shannon::digitise_event(sim_hits, event_time_offset, seed, id.number());
          },
          concurrency::unlimited)
         .input_family(
