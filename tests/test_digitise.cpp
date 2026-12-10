@@ -9,7 +9,6 @@
 #include <SHiP/shannon/digitise.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
-#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -57,7 +56,13 @@ bool same_hits(Collection const& a, Collection const& b) {
     return true;
 }
 
-bool same_event(SHiP::shannon::DigitisedHits const& a, SHiP::shannon::DigitisedHits const& b) {
+bool same_event(SHiP::shannon::DigitisedEvent const& lhs,
+                SHiP::shannon::DigitisedEvent const& rhs) {
+    auto const& a = lhs.hits;
+    auto const& b = rhs.hits;
+    if (lhs.diagnostics != rhs.diagnostics) {
+        return false;
+    }
     return same_hits(std::get<0>(a), std::get<0>(b)) && same_hits(std::get<1>(a), std::get<1>(b)) &&
            same_hits(std::get<2>(a), std::get<2>(b)) && same_hits(std::get<3>(a), std::get<3>(b)) &&
            same_hits(std::get<4>(a), std::get<4>(b));
@@ -68,7 +73,7 @@ bool same_event(SHiP::shannon::DigitisedHits const& a, SHiP::shannon::DigitisedH
 TEST_CASE("every hit lands in the collection of its detector", "[digitise]") {
     auto const sim_hits = make_event();
     auto const [ubt, sbt, straws, calo, timing] =
-        SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+        SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key).hits;
 
     auto const check = [](auto const& collection, SHiP::detector_id detector) {
         REQUIRE(collection.size() == 2);
@@ -88,7 +93,7 @@ TEST_CASE("every hit lands in the collection of its detector", "[digitise]") {
 TEST_CASE("an event is shifted by its time offset and smeared in x and y", "[digitise]") {
     auto const sim_hits = make_event();
     auto const straws =
-        std::get<2>(SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key));
+        std::get<2>(SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key).hits);
 
     REQUIRE(straws.size() == 2);
     auto const& sim = sim_hits[2];  // track 0, straw tubes
@@ -115,16 +120,51 @@ TEST_CASE("the smearing is a function of the seed and the event key", "[digitise
         reference, SHiP::shannon::digitise_event(sim_hits, time_offset, seed + 1, event_key)));
 }
 
-TEST_CASE("a hit with an unknown detector id is rejected", "[digitise]") {
-    std::vector<SHiP::SimHit> sim_hits{make_hit(SHiP::detector_id::StrawTubes, 0)};
-    sim_hits[0].detector_id = 99;
-    CHECK_THROWS_AS(SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key),
-                    std::runtime_error);
+TEST_CASE("a hit with an unknown detector id is counted and left out", "[digitise]") {
+    auto sim_hits = make_event();
+    auto const reference = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+    CHECK(reference.diagnostics == SHiP::shannon::DigitisationDiagnostics{});
+    CHECK(reference.diagnostics.rejected() == 0);
+
+    // Appended after the valid hits, so the valid hits see the same draws.
+    sim_hits.push_back(make_hit(SHiP::detector_id::StrawTubes, 0));
+    sim_hits.back().detector_id = 99;
+    sim_hits.push_back(sim_hits.back());
+
+    auto const event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+    CHECK(event.diagnostics.unknown_detector == 2);
+    CHECK(event.diagnostics.rejected() == 2);
+    CHECK(std::get<2>(event.hits).size() == 2);
+    auto valid_only = event;
+    valid_only.diagnostics = {};
+    CHECK(same_event(reference, valid_only));
+}
+
+TEST_CASE("a rejected hit draws no random numbers", "[digitise]") {
+    auto sim_hits = make_event();
+    auto const reference = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+
+    auto unknown = make_hit(SHiP::detector_id::StrawTubes, 0);
+    unknown.detector_id = 99;
+    sim_hits.insert(sim_hits.begin(), unknown);
+
+    auto event = SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+    CHECK(event.diagnostics.unknown_detector == 1);
+    event.diagnostics = {};
+    CHECK(same_event(reference, event));
+}
+
+TEST_CASE("diagnostics add up", "[digitise]") {
+    SHiP::shannon::DigitisationDiagnostics total;
+    total += {.unknown_detector = 2};
+    total += {.unknown_detector = 3};
+    CHECK(total.unknown_detector == 5);
+    CHECK(total.rejected() == 5);
 }
 
 TEST_CASE("an empty event gives empty collections", "[digitise]") {
     auto const [ubt, sbt, straws, calo, timing] =
-        SHiP::shannon::digitise_event({}, time_offset, seed, event_key);
+        SHiP::shannon::digitise_event({}, time_offset, seed, event_key).hits;
     CHECK(ubt.empty());
     CHECK(sbt.empty());
     CHECK(straws.empty());
@@ -137,7 +177,7 @@ TEST_CASE("an empty event gives empty collections", "[digitise]") {
 TEST_CASE("the digitised values are pinned", "[digitise][pinned]") {
     auto const sim_hits = make_event();
     auto const [ubt, sbt, straws, calo, timing] =
-        SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key);
+        SHiP::shannon::digitise_event(sim_hits, time_offset, seed, event_key).hits;
 
     REQUIRE(ubt.size() == 2);
     CHECK(ubt[0].rec_hit.position[0] == 0x1.88a4daa87b7edp-7);
