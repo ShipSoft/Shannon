@@ -7,11 +7,11 @@
 #include <SHiP/RecHit.hpp>
 #include <SHiP/SimHit.hpp>
 #include <SHiP/random/philox_rng.hpp>
+#include <SHiP/shannon/detectors/gaussian_smearer.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <cstdint>
-#include <detectors/gaussian_smearer.hpp>
 
 using Catch::Matchers::WithinAbs;
 using SHiP::random::PhiloxRng;

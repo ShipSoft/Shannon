@@ -24,6 +24,12 @@ Hit smearing uses a counter-based Philox generator from
 [ship-random](../ship-random/index.md), seeded per event, so results are
 reproducible regardless of the number of threads.
 
+The digitisation itself is a set of free functions in
+`include/SHiP/shannon/` (`digitise_event` and the per-detector models), built
+as the static library `shannon_core`. They don't depend on Phlex and are
+unit-tested with Catch2 in `tests/`. The plugins read the configuration and
+register them.
+
 `workflows/digitise_hits.jsonnet` reads `../aegir/fixed_target_mt_output.root`
 and writes `digitised_hits.root`. Edit the paths for your own files.
 

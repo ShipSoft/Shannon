@@ -5,8 +5,9 @@
 // digitise_hits.cpp — Phlex module plugin
 //
 // Digitises simulated hits into per-detector reconstructed hit collections.
-// A fresh counter-based RNG is seeded per event from (seed, event number),
-// so results are reproducible under full concurrency.
+// The digitisation itself is SHiP::shannon::digitise_event; this file reads
+// the configuration and registers it. The random numbers are keyed by
+// (seed, event number), so results are reproducible under full concurrency.
 //
 // With skip_out_of_spill, hits outside the spill are dropped: radioactive
 // decays can leave hits minutes to hours after the event that made the nuclei.
@@ -16,47 +17,22 @@
 #include "phlex/model/data_cell_index.hpp"
 #include "phlex/module.hpp"
 
-#include <tuple>
-#include <type_traits>
-
 #include <SHiP/SimHit.hpp>
-#include <SHiP/detectors/CaloHit.hpp>
-#include <SHiP/detectors/SBTHit.hpp>
-#include <SHiP/detectors/StrawTubesHit.hpp>
-#include <SHiP/detectors/TimeDetHit.hpp>
-#include <SHiP/detectors/UBTHit.hpp>
-#include <SHiP/detectors/detector_id.hpp>
-#include <SHiP/random/philox_rng.hpp>
+#include <SHiP/shannon/digitise.hpp>
+#include <SHiP/shannon/spill.hpp>
 #include <atomic>
 #include <cstdint>
-#include <detectors/calorimeter.hpp>
-#include <detectors/straw_tubes.hpp>
-#include <detectors/surround_tagger.hpp>
-#include <detectors/timing_detector.hpp>
-#include <detectors/upstream_tagger.hpp>
 #include <memory>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
-#include <utilities/spill.hpp>
-#include <variant>
+#include <utility>
 #include <vector>
 
 using namespace phlex;
 
 namespace {
-
-// Stream selectors separating different draws on the same seed (cf.
-// PhiloxRng's key_hi parameter) so they're uncorrelated.
-constexpr std::uint32_t digitise_stream = 0xD161715E;
-
-using DigitisedHit = std::variant<::SHiP::UBTHit, ::SHiP::SBTHit, ::SHiP::StrawTubesHit,
-                                  ::SHiP::CaloHit, ::SHiP::TimeDetHit>;
-
-using DigitisedHits = std::tuple<std::vector<::SHiP::UBTHit>, std::vector<::SHiP::SBTHit>,
-                                 std::vector<::SHiP::StrawTubesHit>, std::vector<::SHiP::CaloHit>,
-                                 std::vector<::SHiP::TimeDetHit>>;
 
 // Counts the hits left out because they are outside the spill, over all events,
 // and reports them when the job ends.
@@ -80,70 +56,6 @@ class SkippedHits {
    private:
     std::atomic<std::uint64_t> skipped_{0};
     std::atomic<std::uint64_t> total_{0};
-};
-
-class Digitiser {
-   public:
-    // Without a window, hits at any time are digitised.
-    explicit Digitiser(std::optional<SHiP::shannon::SpillWindow> window) : window_{window} {
-        if (window_) {
-            skipped_hits_ = std::make_shared<SkippedHits>();
-        }
-    }
-
-    [[nodiscard]]
-    DigitisedHits operator()(std::vector<::SHiP::SimHit> const& sim_hits, double event_time_offset,
-                             SHiP::random::PhiloxRng& rng) const {
-        DigitisedHits result;
-        std::uint64_t skipped = 0;
-        for (auto const& sim_hit : sim_hits) {
-            // Digitise first, so that skipping a hit doesn't change the random
-            // numbers the ones after it get.
-            auto const digitised = digitise(sim_hit, event_time_offset, rng);
-            if (window_ && !window_->contains(sim_hit.time + event_time_offset)) {
-                ++skipped;
-                continue;
-            }
-            std::visit(
-                [&result](auto const& concrete_hit) {
-                    using Hit = std::remove_cvref_t<decltype(concrete_hit)>;
-                    std::get<std::vector<Hit>>(result).push_back(concrete_hit);
-                },
-                digitised);
-        }
-        if (skipped_hits_) {
-            skipped_hits_->add(skipped, sim_hits.size());
-        }
-        return result;
-    }
-
-    [[nodiscard]]
-    DigitisedHit digitise(::SHiP::SimHit const& hit, double event_time_offset,
-                          SHiP::random::PhiloxRng& rng) const {
-        switch (static_cast<SHiP::detector_id>(hit.detector_id)) {
-            case SHiP::detector_id::UpstreamTagger:
-                return upstream_tagger_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::SurroundTagger:
-                return surround_tagger_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::StrawTubes:
-                return straw_tubes_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::Calorimeter:
-                return calorimeter_.digitise(hit, event_time_offset, rng);
-            case SHiP::detector_id::TimingDetector:
-                return timing_detector_.digitise(hit, event_time_offset, rng);
-        }
-        throw std::runtime_error{"No digitiser registered for detector ID " +
-                                 std::to_string(hit.detector_id)};
-    }
-
-   private:
-    std::optional<SHiP::shannon::SpillWindow> window_;
-    std::shared_ptr<SkippedHits> skipped_hits_;
-    SHiP::shannon::UpstreamTagger upstream_tagger_;
-    SHiP::shannon::SurroundTagger surround_tagger_;
-    SHiP::shannon::StrawTubes straw_tubes_;
-    SHiP::shannon::Calorimeter calorimeter_;
-    SHiP::shannon::TimingDetector timing_detector_;
 };
 
 }  // namespace
@@ -173,13 +85,20 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
         skip_out_of_spill ? std::optional{SHiP::shannon::SpillWindow{tolerance_ns.value_or(1000.0)}}
                           : std::nullopt;
 
+    // Only counted, and reported, when hits can be skipped.
+    auto const skipped_hits = window ? std::make_shared<SkippedHits>() : nullptr;
+
     m.transform(
          "digitise_hits",
-         [seed, digitiser = Digitiser{window}](data_cell_index const& id,
-                                               std::vector<::SHiP::SimHit> const& sim_hits,
-                                               double const event_time_offset) {
-             SHiP::random::PhiloxRng rng{seed, digitise_stream, id.number()};
-             return digitiser(sim_hits, event_time_offset, rng);
+         [seed, window, skipped_hits](data_cell_index const& id,
+                                      std::vector<::SHiP::SimHit> const& sim_hits,
+                                      double const event_time_offset) {
+             auto event = SHiP::shannon::digitise_event(sim_hits, event_time_offset, seed,
+                                                        id.number(), window);
+             if (skipped_hits) {
+                 skipped_hits->add(event.outside_spill, sim_hits.size());
+             }
+             return std::move(event.hits);
          },
          concurrency::unlimited)
         .input_family(
