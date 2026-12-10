@@ -4,10 +4,10 @@
 
 // spill_test.cpp — unit tests for the time range hits are expected in
 
+#include <SHiP/shannon/spill.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <stdexcept>
-#include <utilities/spill.hpp>
 
 using SHiP::shannon::spill_time_ns;
 using SHiP::shannon::SpillWindow;

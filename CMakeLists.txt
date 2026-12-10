@@ -50,11 +50,24 @@ endif()
 # The config file with versions etc
 configure_file(ShannonConfig.h.in ShannonConfig.h)
 
+# Core library: the digitisation itself, without Phlex. Linked statically into
+# the plugins and the unit tests, so it is built position independent and not
+# installed.
+add_library(shannon_core STATIC src/core/digitise.cpp)
+set_target_properties(shannon_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(
+    shannon_core
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_link_libraries(shannon_core PUBLIC SHiP::DataModel SHiP::Random)
+
 # Sim file reader plugin
 add_library(read_sim_file MODULE src/read_sim_file.cpp)
 target_include_directories(
     read_sim_file
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 target_link_libraries(
     read_sim_file
@@ -69,14 +82,10 @@ target_link_libraries(
 
 # Digitisation plugin
 add_library(digitise_hits MODULE src/digitise_hits.cpp)
-target_include_directories(
-    digitise_hits
-    PUBLIC "${PROJECT_BINARY_DIR}"
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
-)
+target_include_directories(digitise_hits PUBLIC "${PROJECT_BINARY_DIR}")
 target_link_libraries(
     digitise_hits
-    PRIVATE phlex::module SHiP::DataModel SHiP::Random spdlog::spdlog
+    PRIVATE phlex::module shannon_core spdlog::spdlog
 )
 
 # Digitised output module plugin
@@ -107,10 +116,6 @@ target_link_libraries(
 
 # Smoke-test input generator (build-only, not installed)
 add_executable(make_test_input tools/make_test_input.cpp)
-target_include_directories(
-    make_test_input
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
-)
 target_link_libraries(
     make_test_input
     PRIVATE
