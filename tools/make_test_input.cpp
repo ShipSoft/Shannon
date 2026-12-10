@@ -24,9 +24,17 @@
 #include <string>
 #include <vector>
 
+namespace {
+// Not a value of SHiP::detector_id.
+constexpr std::int32_t unknown_detector_id = 99;
+}  // namespace
+
 int main(int argc, char* argv[]) {
     std::string const filename = argc > 1 ? argv[1] : "smoke_input.root";
     auto const n_events = argc > 2 ? std::stoul(argv[2]) : 10UL;
+    // Hits with a detector id that no digitiser knows, appended to the first
+    // event. Used to test how the workflow reports hits it cannot digitise.
+    auto const n_unknown_hits = argc > 3 ? std::stoul(argv[3]) : 0UL;
 
     if (n_events == 0) {
         std::println(stderr, "n_events must be at least 1");
@@ -74,6 +82,13 @@ int main(int argc, char* argv[]) {
                 hit.energy_deposit = rng.uniform(0.0, 0.1);
                 hit.time = rng.uniform(0.0, 100.0);
                 hit.path_length = rng.uniform(0.0, 10.0);
+                hits->push_back(hit);
+            }
+        }
+        if (event == 0) {
+            for (unsigned long i = 0; i < n_unknown_hits; ++i) {
+                SHiP::SimHit hit;
+                hit.detector_id = unknown_detector_id;
                 hits->push_back(hit);
             }
         }
