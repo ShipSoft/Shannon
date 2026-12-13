@@ -140,7 +140,7 @@ commitizen = "*"
 # is stuck at 1.6.0 (a different, stale fork), and its gersemi lags upstream and
 # would reflow CMake files.
 [feature.lint.pypi-dependencies]
-gersemi = "==0.29.2"
+gersemi = "==0.30.0"
 
 [feature.lint.tasks]
 lint = "prek run --all-files"
