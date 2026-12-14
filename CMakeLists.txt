@@ -58,6 +58,24 @@ target_include_directories(
 )
 target_link_libraries(shannon_core PUBLIC SHiP::DataModel SHiP::Random)
 
+# Validation histograms: a value that is filled per event and written once.
+# Kept apart from shannon_core so that the digitisation does not link ROOT's
+# histogram libraries.
+add_library(shannon_validation STATIC src/core/validation_histograms.cpp)
+set_target_properties(
+    shannon_validation
+    PROPERTIES POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(
+    shannon_validation
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_link_libraries(
+    shannon_validation
+    PUBLIC SHiP::DataModel ROOT::Hist
+    PRIVATE ROOT::RIO ROOT::ROOTHistUtil
+)
+
 # Sim file reader plugin
 add_library(read_sim_file MODULE src/read_sim_file.cpp)
 target_include_directories(
@@ -92,9 +110,8 @@ target_link_libraries(
     PRIVATE
         phlex::module
         SHiP::DataModel
-        ROOT::Hist
+        shannon_validation
         ROOT::RIO
-        ROOT::ROOTHistUtil
         ROOT::ROOTNTuple
         spdlog::spdlog
 )
