@@ -34,6 +34,8 @@ spdlog = "*"
 fmt = "*"
 mp-units = "*"
 ms-gsl = "*"
+# Only the tests use Catch2.
+catch2 = "3.*"
 
 # Build tools
 cmake = ">=3.27"
