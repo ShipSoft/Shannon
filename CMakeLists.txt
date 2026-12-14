@@ -38,6 +38,12 @@ find_package(
     COMPONENTS Core RIO Hist MathCore ROOTNTuple
 )
 
+# Testing
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Catch2 3 REQUIRED)
+endif()
+
 # The config file with versions etc
 configure_file(ShannonConfig.h.in ShannonConfig.h)
 
@@ -84,6 +90,11 @@ target_link_libraries(
     make_test_input
     PRIVATE SHiP::DataModel ROOT::RIO ROOT::ROOTNTuple SHiP::Random
 )
+
+# Unit tests (build-only, not installed)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
 
 # Install
 include(GNUInstallDirs)
