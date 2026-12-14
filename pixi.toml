@@ -17,7 +17,7 @@ requires-pixi = ">=0.68"
 # environment can swap it for a sibling source build without this channel
 # spec in scope.
 phlex = ">=0.4.1"
-root = ">=6.36"
+root = ">=6.42"
 random123 = "*"
 # SHiP::random::PhiloxRng, the per-spill digitisation RNG.
 # ship-random accepts only the requested minor in find_package (SameMinorVersion),
