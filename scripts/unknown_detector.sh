@@ -35,6 +35,7 @@ workflow() {
     digitised_output+: {
       rntuple_file: '$work/$1_output.root',
       histo_file: '$work/$1_validation.root',
+      input_files: ['$work/input.root'],
     },
   },
 }

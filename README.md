@@ -18,7 +18,7 @@ configured with Jsonnet workflows (stage `digitisation`):
 |--------|------|
 | `read_sim_file` | Reads the `events` RNTuple from an aegir output file |
 | `digitise_hits` | Digitises the simulated hits per detector (upstream tagger, surround tagger, timing detector, straw tubes, calorimeter) |
-| `digitised_output_module` | Writes one RNTuple per detector hit collection into a single ROOT file, plus validation histograms |
+| `digitised_output_module` | Writes one RNTuple per detector hit collection into a single ROOT file, plus validation histograms that are written once the last event has been processed |
 
 Hit smearing uses a counter-based Philox generator from
 [ship-random](../ship-random/index.md), seeded per event, so results are
