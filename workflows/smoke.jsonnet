@@ -18,6 +18,10 @@
   },
 
   modules: {
+    apply_time_offset: {
+      cpp: 'apply_time_offset',
+      layer: 'spill',
+    },
     digitise_hits: {
       cpp: 'digitise_hits',
       layer: 'spill',

@@ -17,12 +17,8 @@ namespace SHiP::shannon {
 class SurroundTagger {
    public:
     // Placeholder: Gaussian smearing until the SBT digitisation model exists
-    ::SHiP::SBTHit digitise(::SHiP::SimHit const& sim_hit, double time_offset,
-                            SHiP::random::PhiloxRng& rng) const {
-        ::SHiP::RecHit returnHit = smearer_.smear(sim_hit, rng);
-        returnHit.time += time_offset;
-
-        return {.rec_hit = returnHit};
+    ::SHiP::SBTHit digitise(::SHiP::SimHit const& sim_hit, SHiP::random::PhiloxRng& rng) const {
+        return {.rec_hit = smearer_.smear(sim_hit, rng)};
     }
 
    private:

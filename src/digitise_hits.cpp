@@ -5,6 +5,7 @@
 // digitise_hits.cpp — Phlex module plugin
 //
 // Digitises simulated hits into per-detector reconstructed hit collections.
+// The hits come from apply_time_offset, already on the spill's time axis.
 // A fresh counter-based RNG is seeded per event from (seed, event number),
 // so results are reproducible under full concurrency.
 
@@ -54,7 +55,7 @@ using DigitisedHits = std::tuple<std::vector<::SHiP::UBTHit>, std::vector<::SHiP
 class Digitiser {
    public:
     [[nodiscard]]
-    DigitisedHits operator()(std::vector<::SHiP::SimHit> const& sim_hits, double event_time_offset,
+    DigitisedHits operator()(std::vector<::SHiP::SimHit> const& sim_hits,
                              SHiP::random::PhiloxRng& rng) const {
         DigitisedHits result;
         for (auto const& sim_hit : sim_hits) {
@@ -64,25 +65,24 @@ class Digitiser {
                     std::get<std::vector<Hit>>(result).push_back(
                         std::forward<decltype(concrete_hit)>(concrete_hit));
                 },
-                digitise(sim_hit, event_time_offset, rng));
+                digitise(sim_hit, rng));
         }
         return result;
     }
 
     [[nodiscard]]
-    DigitisedHit digitise(::SHiP::SimHit const& hit, double event_time_offset,
-                          SHiP::random::PhiloxRng& rng) const {
+    DigitisedHit digitise(::SHiP::SimHit const& hit, SHiP::random::PhiloxRng& rng) const {
         switch (static_cast<SHiP::detector_id>(hit.detector_id)) {
             case SHiP::detector_id::UpstreamTagger:
-                return upstream_tagger_.digitise(hit, event_time_offset, rng);
+                return upstream_tagger_.digitise(hit, rng);
             case SHiP::detector_id::SurroundTagger:
-                return surround_tagger_.digitise(hit, event_time_offset, rng);
+                return surround_tagger_.digitise(hit, rng);
             case SHiP::detector_id::StrawTubes:
-                return straw_tubes_.digitise(hit, event_time_offset, rng);
+                return straw_tubes_.digitise(hit, rng);
             case SHiP::detector_id::Calorimeter:
-                return calorimeter_.digitise(hit, event_time_offset, rng);
+                return calorimeter_.digitise(hit, rng);
             case SHiP::detector_id::TimingDetector:
-                return timing_detector_.digitise(hit, event_time_offset, rng);
+                return timing_detector_.digitise(hit, rng);
         }
         throw std::runtime_error{"No digitiser registered for detector ID " +
                                  std::to_string(hit.detector_id)};
@@ -113,16 +113,14 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
     m.transform(
          "digitise_hits",
          [seed, digitiser = Digitiser{}](data_cell_index const& id,
-                                         std::vector<::SHiP::SimHit> const& sim_hits,
-                                         double const event_time_offset) {
+                                         std::vector<::SHiP::SimHit> const& sim_hits) {
              SHiP::random::PhiloxRng rng{seed, digitise_stream, id.number()};
-             return digitiser(sim_hits, event_time_offset, rng);
+             return digitiser(sim_hits, rng);
          },
          concurrency::unlimited)
         .input_family(
             product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "id"},
-            product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "sim_hits"},
-            product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "time"})
+            product_selector{.creator = "apply_time_offset", .layer = layer, .suffix = "sim_hits"})
         // Positional: must match the element order of the DigitisedHits tuple.
         .output_product_suffixes("ubt_hits", "sbt_hits", "straw_tubes_hits", "calorimeter_hits",
                                  "timing_detector_hits");

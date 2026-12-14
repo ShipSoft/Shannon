@@ -15,6 +15,7 @@ configured with Jsonnet workflows (stage `digitisation`):
 | Plugin | Role |
 |--------|------|
 | `read_sim_file` | Reads the `events` RNTuple from an aegir output file |
+| `apply_time_offset` | Adds each event's time offset to its simulated hits, placing them in the spill |
 | `digitise_hits` | Digitises the simulated hits per detector (upstream tagger, surround tagger, timing detector, straw tubes, calorimeter) |
 | `digitised_output_module` | Writes one RNTuple per detector hit collection into a single ROOT file, plus validation histograms |
 

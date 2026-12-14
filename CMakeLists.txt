@@ -58,6 +58,11 @@ target_link_libraries(
         ROOT::ROOTNTuple
 )
 
+# Time offset plugin: moves each event's hits onto the spill's time axis
+add_library(apply_time_offset MODULE src/apply_time_offset.cpp)
+target_include_directories(apply_time_offset PRIVATE "${PROJECT_BINARY_DIR}")
+target_link_libraries(apply_time_offset PRIVATE phlex::module SHiP::DataModel)
+
 # Digitisation plugin
 add_library(digitise_hits MODULE src/digitise_hits.cpp)
 target_include_directories(
@@ -112,6 +117,7 @@ include(GNUInstallDirs)
 
 set(PLUGIN_TARGETS
     read_sim_file
+    apply_time_offset
     digitise_hits
     digitised_output_module
     rntuple_entries_driver
