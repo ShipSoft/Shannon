@@ -32,8 +32,11 @@ if(POLICY CMP0167)
 endif()
 find_package(spdlog REQUIRED)
 find_package(phlex 0.4.1 REQUIRED)
+# 6.42: RNTupleReader::Open loads the class layouts stored in a file, which
+# data-model's I/O rules need to read older class versions.
 find_package(
     ROOT
+    6.42
     REQUIRED
     COMPONENTS Core RIO Hist MathCore ROOTNTuple
 )
