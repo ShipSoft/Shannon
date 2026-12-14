@@ -4,27 +4,21 @@
 
 // digitised_output_module.cpp — Phlex module plugin
 //
-// Observers for digitised output:
+// Output of the digitised hits:
 //   - RNTuple parallel writer that stores each detector's hit collection in
-//     its own RNTuple within a single ROOT output file
-//   - Validation histograms
+//     its own RNTuple within a single ROOT output file, followed by the job's
+//     provenance record
+//   - Validation histograms, filled by a fold over the events
+// Both files are finished by one node at the end of the job.
 
 #include "TFile.h"
-#include "TH1D.h"
 #include "phlex/core/product_selector.hpp"
 #include "phlex/module.hpp"
 
-#include <ROOT/Hist/ConvertToTH1.hxx>
-#include <ROOT/RFile.hxx>
-#include <ROOT/RHist.hxx>
-#include <ROOT/RHistConcurrentFiller.hxx>
-#include <ROOT/RHistFillContext.hxx>
 #include <ROOT/RNTupleFillContext.hxx>
 #include <ROOT/RNTupleFillStatus.hxx>
 #include <ROOT/RNTupleModel.hxx>
 #include <ROOT/RNTupleParallelWriter.hxx>
-#include <ROOT/RVersion.hxx>
-#include <type_traits>
 
 #include <SHiP/SimHit.hpp>
 #include <SHiP/SimParticle.hpp>
@@ -34,13 +28,11 @@
 #include <SHiP/detectors/TimeDetHit.hpp>
 #include <SHiP/detectors/UBTHit.hpp>
 #include <SHiP/io/Provenance.hpp>
+#include <SHiP/shannon/validation_histograms.hpp>
 #include <atomic>
 #include <boost/json.hpp>
 #include <cstdint>
-#include <cstdio>
-#include <exception>
 #include <filesystem>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -58,14 +50,6 @@ namespace {
 using ROOT::REntry;
 using ROOT::RNTupleModel;
 using ROOT::RNTupleParallelWriter;
-#if ROOT_VERSION_CODE >= ROOT_VERSION(6, 42, 0)
-using ROOT::RFile;
-#else
-using ROOT::Experimental::RFile;
-#endif
-using ROOT::Experimental::RHist;
-using ROOT::Experimental::RHistConcurrentFiller;
-using ROOT::Experimental::RHistFillContext;
 
 using UBTHits = std::vector<SHiP::UBTHit>;
 using SBTHits = std::vector<SHiP::SBTHit>;
@@ -78,7 +62,7 @@ using SimParticles = std::vector<SHiP::SimParticle>;
 class RNTupleFileService {
    public:
     explicit RNTupleFileService(std::string const& filename)
-        : file_{TFile::Open(filename.c_str(), "RECREATE")} {
+        : filename_{filename}, file_{TFile::Open(filename.c_str(), "RECREATE")} {
         if (!file_ || file_->IsZombie()) {
             throw std::runtime_error{"Could not create ROOT output file: " + filename};
         }
@@ -86,8 +70,21 @@ class RNTupleFileService {
 
     TFile& file() { return *file_; }
     std::mutex& mutex() { return mutex_; }
+    [[nodiscard]] std::string const& filename() const { return filename_; }
+
+    // Write the file's directory and close it. Call once every RNTuple writer
+    // of the file has been closed.
+    void close() {
+        file_->Write();
+        bool const failed = file_->TestBit(TFile::kWriteError);
+        file_->Close();
+        if (failed) {
+            throw std::runtime_error{"Could not write ROOT output file: " + filename_};
+        }
+    }
 
    private:
+    std::string filename_;
     // Keep this before file_, or explicitly destroy the writers before this
     // service is destroyed.
     std::unique_ptr<TFile> file_;
@@ -108,7 +105,10 @@ class TypedHitWriter {
                                                       file_service_.file());
     }
 
-    void write(Hit const& hit) {
+    void write(std::vector<Hit> const& hits) {
+        if (hits.empty()) {
+            return;
+        }
         auto& state = states_.local();
 
         if (!state.context) {
@@ -116,17 +116,26 @@ class TypedHitWriter {
             state.entry = state.context->CreateEntry();
         }
 
-        *state.entry->template GetPtr<Hit>("hit") = hit;
+        for (auto const& hit : hits) {
+            *state.entry->template GetPtr<Hit>("hit") = hit;
 
-        ROOT::RNTupleFillStatus status;
-        state.context->FillNoFlush(*state.entry, status);
+            ROOT::RNTupleFillStatus status;
+            state.context->FillNoFlush(*state.entry, status);
 
-        if (status.ShouldFlushCluster()) {
-            state.context->FlushColumns();
+            if (status.ShouldFlushCluster()) {
+                state.context->FlushColumns();
 
-            std::scoped_lock const lock{file_service_.mutex()};
-            state.context->FlushCluster();
+                std::scoped_lock const lock{file_service_.mutex()};
+                state.context->FlushCluster();
+            }
         }
+    }
+
+    // Flush what the fill contexts still hold and commit the RNTuple. Not
+    // thread-safe: call when no thread is writing any more.
+    void close() {
+        states_.clear();
+        writer_.reset();
     }
 
    private:
@@ -192,139 +201,128 @@ std::map<std::string, std::uint64_t> configured_seeds(std::string const& run_inf
     return seeds;
 }
 
-// Writes the provenance record (SHiP::JobProvenance) when destroyed. A
-// HitRNTupleWriter declares it first, so it outlives the RNTuple writers and
-// the file, and the record is appended once the hits are committed. The
-// counts are data cells of the configured layer (spills, by default).
-class ProvenanceOnClose {
-   public:
-    ProvenanceOnClose(std::string filename, ProvenanceConfig config)
-        : filename_{std::move(filename)}, config_{std::move(config)} {}
-
-    ProvenanceOnClose(ProvenanceOnClose const&) = delete;
-    ProvenanceOnClose& operator=(ProvenanceOnClose const&) = delete;
-    ProvenanceOnClose(ProvenanceOnClose&&) = delete;
-    ProvenanceOnClose& operator=(ProvenanceOnClose&&) = delete;
-
-    void count_cell() { cells_.fetch_add(1, std::memory_order_relaxed); }
-
-    ~ProvenanceOnClose() noexcept {
-        try {
-            write();
-        } catch (std::exception const& e) {
-            try {
-                spdlog::error("digitised_output_module: failed to write provenance to '{}': {}",
-                              filename_, e.what());
-            } catch (...) {
-                (void)std::fputs("digitised_output_module: logging an error failed\n", stderr);
-            }
-        }
+// Append the provenance record (SHiP::JobProvenance) to the closed output
+// file `filename`. `cells` is the number of data cells of the configured layer
+// (spills, by default) that were written. Throws if the record cannot be
+// written.
+void write_provenance_record(std::string const& filename, ProvenanceConfig const& config,
+                             std::uint64_t cells) {
+    auto job = SHiP::io::make_job_provenance("Shannon");
+    job.versions.emplace("shannon", SHANNON_VERSION);
+    job.config = config.run_info;
+    job.seeds = configured_seeds(config.run_info);
+    job.external_files = config.external_files;
+    for (auto const& [role, path] : config.external_files) {
+        job.external_md5.emplace(role, SHiP::io::file_md5(path));
     }
 
-   private:
-    void write() const {
-        auto job = SHiP::io::make_job_provenance("Shannon");
-        job.versions.emplace("shannon", SHANNON_VERSION);
-        job.config = config_.run_info;
-        job.seeds = configured_seeds(config_.run_info);
-        job.external_files = config_.external_files;
-        for (auto const& [role, path] : config_.external_files) {
-            job.external_md5.emplace(role, SHiP::io::file_md5(path));
+    std::vector<SHiP::JobProvenance> ancestors;
+    std::vector<SHiP::JobProvenance> parents;
+    for (auto const& input : config.input_files) {
+        auto const provenance = SHiP::io::read_provenance(input);
+        if (provenance.jobs.empty()) {
+            spdlog::warn("digitised_output_module: input '{}' has no provenance", input);
         }
-
-        std::vector<SHiP::JobProvenance> ancestors;
-        std::vector<SHiP::JobProvenance> parents;
-        for (auto const& input : config_.input_files) {
-            auto const provenance = SHiP::io::read_provenance(input);
-            if (provenance.jobs.empty()) {
-                spdlog::warn("digitised_output_module: input '{}' has no provenance", input);
-            }
-            parents.insert(parents.end(), provenance.jobs.begin(), provenance.jobs.end());
-            SHiP::io::add_input(job, ancestors, input, provenance);
-        }
-        // The PoT the digitised sample corresponds to is that of its inputs;
-        // the configuration can supply it for inputs that do not record it.
-        job.pot = config_.pot;
-        if (!job.pot) {
-            job.pot = SHiP::io::sum_counts(parents).pot;
-        }
-
-        auto const cells = cells_.load();
-        job.n_events_processed = cells;
-        job.n_events_written = cells;
-
-        SHiP::io::write_provenance(filename_, job, ancestors);
-        spdlog::info("digitised_output_module: wrote provenance to '{}'", filename_);
+        parents.insert(parents.end(), provenance.jobs.begin(), provenance.jobs.end());
+        SHiP::io::add_input(job, ancestors, input, provenance);
+    }
+    // The PoT the digitised sample corresponds to is that of its inputs;
+    // the configuration can supply it for inputs that do not record it.
+    job.pot = config.pot;
+    if (!job.pot) {
+        job.pot = SHiP::io::sum_counts(parents).pot;
     }
 
-    std::string filename_;
-    ProvenanceConfig config_;
-    std::atomic<std::uint64_t> cells_{0};
-};
+    job.n_events_processed = cells;
+    job.n_events_written = cells;
 
+    SHiP::io::write_provenance(filename, job, ancestors);
+    spdlog::info("digitised_output_module: wrote provenance to '{}'", filename);
+}
+
+// Writes every hit collection of a data cell to its own RNTuple of one file.
+//
+// write() is registered as a fold over the data cells and finish() as an
+// observer of the fold's job-level result, so finish() runs once, after the
+// last write(), and can fail the job. The destructor writes nothing itself.
 class HitRNTupleWriter {
    public:
-    HitRNTupleWriter(std::string const& filename, ProvenanceConfig provenance)
-        : provenance_{filename, std::move(provenance)},
-          file_service_{filename},
+    HitRNTupleWriter(std::string const& filename, ProvenanceConfig provenance,
+                     std::string histogram_filename)
+        : file_service_{filename},
           calo_{file_service_, "calorimeter_hits"},
           sbt_{file_service_, "sbt_hits"},
           straw_{file_service_, "straw_tubes_hits"},
           timedet_{file_service_, "timing_detector_hits"},
           ubt_{file_service_, "ubt_hits"},
           simhits_{file_service_, "sim_hits"},
-          simparticles_{file_service_, "sim_particles"} {}
+          simparticles_{file_service_, "sim_particles"},
+          provenance_{std::move(provenance)},
+          histogram_filename_{std::move(histogram_filename)} {}
 
-    // Every data cell carries each collection once; the calorimeter's is
-    // the one counted.
-    void write_calo(std::vector<SHiP::CaloHit> const& hits) {
-        provenance_.count_cell();
-        for (auto const& hit : hits) {
-            calo_.write(hit);
+    HitRNTupleWriter(HitRNTupleWriter const&) = delete;
+    HitRNTupleWriter& operator=(HitRNTupleWriter const&) = delete;
+    HitRNTupleWriter(HitRNTupleWriter&&) = delete;
+    HitRNTupleWriter& operator=(HitRNTupleWriter&&) = delete;
+
+    // Thread-safe. Counts the data cell in cells_written.
+    void write(std::atomic<std::uint64_t>& cells_written, UBTHits const& ubt_hits,
+               SBTHits const& sbt_hits, StrawTubesHits const& straw_tubes_hits,
+               CaloHits const& calorimeter_hits, TimeDetHits const& timing_detector_hits,
+               SimHits const& sim_hits, SimParticles const& sim_particles) {
+        ubt_.write(ubt_hits);
+        sbt_.write(sbt_hits);
+        straw_.write(straw_tubes_hits);
+        calo_.write(calorimeter_hits);
+        timedet_.write(timing_detector_hits);
+        simhits_.write(sim_hits);
+        simparticles_.write(sim_particles);
+        cells_written.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Commit the RNTuples, close their file, append the provenance record to
+    // it and write the histogram file. Throws if any of that fails.
+    //
+    // All of it happens here, one step after the other, because ROOT's file
+    // and class bookkeeping is not thread-safe: as separate job-level nodes
+    // the steps would run at the same time.
+    void finish(std::uint64_t cells_written,
+                SHiP::shannon::ValidationHistograms const& histograms) {
+        calo_.close();
+        sbt_.close();
+        straw_.close();
+        timedet_.close();
+        ubt_.close();
+        simhits_.close();
+        simparticles_.close();
+        file_service_.close();
+        closed_ = true;
+
+        write_provenance_record(file_service_.filename(), provenance_, cells_written);
+
+        auto const written = SHiP::shannon::write_histograms(histograms, histogram_filename_);
+        if (!written) {
+            throw std::runtime_error("digitised_output_module: " + written.error());
         }
     }
 
-    void write_sbt(std::vector<SHiP::SBTHit> const& hits) {
-        for (auto const& hit : hits) {
-            sbt_.write(hit);
+    ~HitRNTupleWriter() {
+        if (closed_) {
+            return;
         }
-    }
-
-    void write_straw(std::vector<SHiP::StrawTubesHit> const& hits) {
-        for (auto const& hit : hits) {
-            straw_.write(hit);
-        }
-    }
-
-    void write_timedet(std::vector<SHiP::TimeDetHit> const& hits) {
-        for (auto const& hit : hits) {
-            timedet_.write(hit);
-        }
-    }
-
-    void write_ubt(std::vector<SHiP::UBTHit> const& hits) {
-        for (auto const& hit : hits) {
-            ubt_.write(hit);
-        }
-    }
-
-    void write_sim_hits(std::vector<SHiP::SimHit> const& hits) {
-        for (auto const& hit : hits) {
-            simhits_.write(hit);
-        }
-    }
-
-    void write_sim_particles(std::vector<SHiP::SimParticle> const& particles) {
-        for (auto const& ptcl : particles) {
-            simparticles_.write(ptcl);
+        // The job ended before finish() ran, so the event loop did not complete.
+        // ROOT still commits what was written when the members are destroyed.
+        try {
+            spdlog::warn(
+                "digitised_output_module: the job ended before '{}' was closed; the file is "
+                "incomplete and has no provenance record",
+                file_service_.filename());
+        } catch (...) {  // NOLINT(bugprone-empty-catch): logging must not throw from here
         }
     }
 
    private:
-    // Declared first so it is destroyed last: it appends the provenance once
-    // the RNTuple writers have committed and the file is closed.
-    ProvenanceOnClose provenance_;
-    // Destroyed after the writers, which commit into it.
+    // Declared first so it is destroyed last.
     RNTupleFileService file_service_;
 
     TypedHitWriter<SHiP::CaloHit> calo_;
@@ -334,188 +332,9 @@ class HitRNTupleWriter {
     TypedHitWriter<SHiP::UBTHit> ubt_;
     TypedHitWriter<SHiP::SimHit> simhits_;
     TypedHitWriter<SHiP::SimParticle> simparticles_;
-};
-
-using HistD = RHist<double>;
-using FillerD = RHistConcurrentFiller<double>;
-using ContextD = RHistFillContext<double>;
-
-std::shared_ptr<HistD> make_hist(int nbins, double low, double high) {
-    return std::make_shared<HistD>(static_cast<std::uint64_t>(nbins), std::make_pair(low, high));
-}
-
-// Validation histograms for digitised hits (thread-safe via per-thread
-// RHistFillContext atomic fillers)
-class DigiHistogrammer {
-   public:
-    explicit DigiHistogrammer(std::string filename)
-        : filename_{std::move(filename)},
-          h_ubt_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_sbt_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_straw_tubes_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_calorimeter_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_timing_detector_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_sim_hit_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_sim_particle_multiplicity_{make_hist(1000, -0.5, 999.5)},
-          h_hit_x_{make_hist(200, -3000., 3000.)},
-          h_hit_y_{make_hist(200, -6000., 6000.)},
-          h_hit_z_{make_hist(200, -1000., 120000.)},
-          h_sim_hit_x_{make_hist(200, -3000., 3000.)},
-          h_sim_hit_y_{make_hist(200, -6000., 6000.)},
-          h_sim_hit_z_{make_hist(200, -1000., 120000.)},
-          h_sim_particle_vtx_x_{make_hist(200, -100., 100.)},
-          h_sim_particle_vtx_y_{make_hist(200, -100., 100.)},
-          h_sim_particle_vtx_z_{make_hist(200, -100., 1000.)},
-          f_ubt_multiplicity_{h_ubt_multiplicity_},
-          f_sbt_multiplicity_{h_sbt_multiplicity_},
-          f_straw_tubes_multiplicity_{h_straw_tubes_multiplicity_},
-          f_calorimeter_multiplicity_{h_calorimeter_multiplicity_},
-          f_timing_detector_multiplicity_{h_timing_detector_multiplicity_},
-          f_sim_hit_multiplicity_{h_sim_hit_multiplicity_},
-          f_sim_particle_multiplicity_{h_sim_particle_multiplicity_},
-          f_hit_x_{h_hit_x_},
-          f_hit_y_{h_hit_y_},
-          f_hit_z_{h_hit_z_},
-          f_sim_hit_x_{h_sim_hit_x_},
-          f_sim_hit_y_{h_sim_hit_y_},
-          f_sim_hit_z_{h_sim_hit_z_},
-          f_sim_particle_vtx_x_{h_sim_particle_vtx_x_},
-          f_sim_particle_vtx_y_{h_sim_particle_vtx_y_},
-          f_sim_particle_vtx_z_{h_sim_particle_vtx_z_} {}
-
-    void observe(UBTHits const& ubt_hits, SBTHits const& sbt_hits,
-                 StrawTubesHits const& straw_tubes_hits, CaloHits const& calorimeter_hits,
-                 TimeDetHits const& timing_detector_hits, SimHits const& sim_hits,
-                 SimParticles const& sim_particles) {
-        auto& ctxs = fill_contexts_.local();
-        if (!ctxs.ubt_multiplicity) {
-            ctxs.ubt_multiplicity = f_ubt_multiplicity_.CreateFillContext();
-            ctxs.sbt_multiplicity = f_sbt_multiplicity_.CreateFillContext();
-            ctxs.straw_tubes_multiplicity = f_straw_tubes_multiplicity_.CreateFillContext();
-            ctxs.calorimeter_multiplicity = f_calorimeter_multiplicity_.CreateFillContext();
-            ctxs.timing_detector_multiplicity = f_timing_detector_multiplicity_.CreateFillContext();
-            ctxs.sim_hit_multiplicity = f_sim_hit_multiplicity_.CreateFillContext();
-            ctxs.sim_particle_multiplicity = f_sim_particle_multiplicity_.CreateFillContext();
-            ctxs.hit_x = f_hit_x_.CreateFillContext();
-            ctxs.hit_y = f_hit_y_.CreateFillContext();
-            ctxs.hit_z = f_hit_z_.CreateFillContext();
-            ctxs.sim_hit_x = f_sim_hit_x_.CreateFillContext();
-            ctxs.sim_hit_y = f_sim_hit_y_.CreateFillContext();
-            ctxs.sim_hit_z = f_sim_hit_z_.CreateFillContext();
-            ctxs.sim_particle_vtx_x = f_sim_particle_vtx_x_.CreateFillContext();
-            ctxs.sim_particle_vtx_y = f_sim_particle_vtx_y_.CreateFillContext();
-            ctxs.sim_particle_vtx_z = f_sim_particle_vtx_z_.CreateFillContext();
-        }
-
-        auto const observe_hits = [&ctxs](auto const& hits, ContextD& multiplicity) {
-            multiplicity.Fill(static_cast<double>(hits.size()));
-            using HitT = std::remove_cvref_t<decltype(*std::begin(hits))>;
-            for (auto const& hit : hits) {
-                // FIXME: This is a fudge until the hit classes get sorted
-                if constexpr (std::is_same_v<HitT, SHiP::SimHit>) {
-                    ctxs.sim_hit_x->Fill(hit.position[0]);
-                    ctxs.sim_hit_y->Fill(hit.position[1]);
-                    ctxs.sim_hit_z->Fill(hit.position[2]);
-                } else if constexpr (std::is_same_v<HitT, SHiP::SimParticle>) {
-                    ctxs.sim_particle_vtx_x->Fill(hit.vertex[0]);
-                    ctxs.sim_particle_vtx_y->Fill(hit.vertex[1]);
-                    ctxs.sim_particle_vtx_z->Fill(hit.vertex[2]);
-                } else {
-                    ctxs.hit_x->Fill(hit.rec_hit.position[0]);
-                    ctxs.hit_y->Fill(hit.rec_hit.position[1]);
-                    ctxs.hit_z->Fill(hit.rec_hit.position[2]);
-                }
-            }
-        };
-
-        observe_hits(ubt_hits, *ctxs.ubt_multiplicity);
-        observe_hits(sbt_hits, *ctxs.sbt_multiplicity);
-        observe_hits(straw_tubes_hits, *ctxs.straw_tubes_multiplicity);
-        observe_hits(calorimeter_hits, *ctxs.calorimeter_multiplicity);
-        observe_hits(timing_detector_hits, *ctxs.timing_detector_multiplicity);
-        observe_hits(sim_hits, *ctxs.sim_hit_multiplicity);
-        observe_hits(sim_particles, *ctxs.sim_particle_multiplicity);
-    }
-
-    ~DigiHistogrammer() {
-        // Destroy per-thread fill contexts so their stats flush back into the
-        // histograms before we read them, and so the concurrent fillers see no
-        // live contexts at their own destruction (which would std::terminate).
-        fill_contexts_.clear();
-        try {
-            auto file = RFile::Recreate(filename_);
-            auto const put = [&](char const* name, char const* title, HistD const& h) {
-                auto th1 = ROOT::Experimental::Hist::ConvertToTH1D(h);
-                th1->SetNameTitle(name, title);
-                file->Put(name, *th1);
-            };
-            put("h_ubt_multiplicity", "UBT hits per event;N;Events", *h_ubt_multiplicity_);
-            put("h_sbt_multiplicity", "SBT hits per event;N;Events", *h_sbt_multiplicity_);
-            put("h_straw_tubes_multiplicity", "Straw-tube hits per event;N;Events",
-                *h_straw_tubes_multiplicity_);
-            put("h_calorimeter_multiplicity", "Calorimeter hits per event;N;Events",
-                *h_calorimeter_multiplicity_);
-            put("h_timing_detector_multiplicity", "Timing-detector hits per event;N;Events",
-                *h_timing_detector_multiplicity_);
-            put("h_sim_hit_multiplicity", "Simulated hits per event;N;Events",
-                *h_sim_hit_multiplicity_);
-            put("h_sim_particle_multiplicity", "Simulated particles per event;N;Events",
-                *h_sim_particle_multiplicity_);
-            put("h_hit_x", "Digitised hit x position;x [mm];Entries", *h_hit_x_);
-            put("h_hit_y", "Digitised hit y position;y [mm];Entries", *h_hit_y_);
-            put("h_hit_z", "Digitised hit z position;z [mm];Entries", *h_hit_z_);
-            put("h_sim_hit_x", "Simulated hit x position;x [mm];Entries", *h_sim_hit_x_);
-            put("h_sim_hit_y", "Simulated hit y position;y [mm];Entries", *h_sim_hit_y_);
-            put("h_sim_hit_z", "Simulated hit z position;z [mm];Entries", *h_sim_hit_z_);
-            put("h_sim_particle_vtx_x", "Simulated particle vtx x position;x [mm];Entries",
-                *h_sim_particle_vtx_x_);
-            put("h_sim_particle_vtx_y", "Simulated particle vtx y position;y [mm];Entries",
-                *h_sim_particle_vtx_y_);
-            put("h_sim_particle_vtx_z", "Simulated particle vtx z position;z [mm];Entries",
-                *h_sim_particle_vtx_z_);
-        } catch (std::exception const& e) {
-            // RException, filesystem errors etc. — must not escape the destructor.
-            try {
-                spdlog::error(
-                    "digitised_output_module: failed to write validation histograms to '{}': {}",
-                    filename_, e.what());
-            } catch (...) {
-            }
-        }
-    }
-
-   private:
-    struct FillContexts {
-        std::shared_ptr<ContextD> ubt_multiplicity;
-        std::shared_ptr<ContextD> sbt_multiplicity;
-        std::shared_ptr<ContextD> straw_tubes_multiplicity;
-        std::shared_ptr<ContextD> calorimeter_multiplicity;
-        std::shared_ptr<ContextD> timing_detector_multiplicity;
-        std::shared_ptr<ContextD> sim_hit_multiplicity;
-        std::shared_ptr<ContextD> sim_particle_multiplicity;
-        std::shared_ptr<ContextD> hit_x;
-        std::shared_ptr<ContextD> hit_y;
-        std::shared_ptr<ContextD> hit_z;
-        std::shared_ptr<ContextD> sim_hit_x;
-        std::shared_ptr<ContextD> sim_hit_y;
-        std::shared_ptr<ContextD> sim_hit_z;
-        std::shared_ptr<ContextD> sim_particle_vtx_x;
-        std::shared_ptr<ContextD> sim_particle_vtx_y;
-        std::shared_ptr<ContextD> sim_particle_vtx_z;
-    };
-
-    std::string filename_;
-    std::shared_ptr<HistD> h_ubt_multiplicity_, h_sbt_multiplicity_, h_straw_tubes_multiplicity_,
-        h_calorimeter_multiplicity_, h_timing_detector_multiplicity_, h_sim_hit_multiplicity_,
-        h_sim_particle_multiplicity_;
-    std::shared_ptr<HistD> h_hit_x_, h_hit_y_, h_hit_z_, h_sim_hit_x_, h_sim_hit_y_, h_sim_hit_z_,
-        h_sim_particle_vtx_x_, h_sim_particle_vtx_y_, h_sim_particle_vtx_z_;
-    FillerD f_ubt_multiplicity_, f_sbt_multiplicity_, f_straw_tubes_multiplicity_,
-        f_calorimeter_multiplicity_, f_timing_detector_multiplicity_, f_sim_hit_multiplicity_,
-        f_sim_particle_multiplicity_;
-    FillerD f_hit_x_, f_hit_y_, f_hit_z_, f_sim_hit_x_, f_sim_hit_y_, f_sim_hit_z_,
-        f_sim_particle_vtx_x_, f_sim_particle_vtx_y_, f_sim_particle_vtx_z_;
-    tbb::enumerable_thread_specific<FillContexts> fill_contexts_;
+    ProvenanceConfig provenance_;
+    std::string histogram_filename_;
+    bool closed_{false};
 };
 
 // No-op observer for benchmarking pure framework overhead.
@@ -545,7 +364,7 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
                                  "' (expected 'digi' or 'noop')");
     }
 
-    // Recreating the histogram file at teardown would truncate the RNTuple
+    // Writing the histogram file would truncate the RNTuple
     // output if both are configured to the same path.
     if (std::filesystem::weakly_canonical(rntuple_file) ==
         std::filesystem::weakly_canonical(histo_file)) {
@@ -568,10 +387,10 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
 
     // Positional: must match the parameter order of the observe() overloads.
     auto const hit_selectors = [&selector, &passthrough, &layer](auto& registered) {
-        registered.input_family(selector("ubt_hits"), selector("sbt_hits"),
-                                selector("straw_tubes_hits"), selector("calorimeter_hits"),
-                                selector("timing_detector_hits"), passthrough("sim_hits"),
-                                passthrough("sim_particles"));
+        return registered.input_family(selector("ubt_hits"), selector("sbt_hits"),
+                                       selector("straw_tubes_hits"), selector("calorimeter_hits"),
+                                       selector("timing_detector_hits"), passthrough("sim_hits"),
+                                       passthrough("sim_particles"));
     };
 
     if (mode == "noop") {
@@ -593,33 +412,34 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
         throw std::runtime_error("digitised_output_module: pot must be positive");
     }
 
-    auto const writer = m.make<HitRNTupleWriter>(rntuple_file, std::move(provenance));
+    auto const writer = m.make<HitRNTupleWriter>(rntuple_file, std::move(provenance), histo_file);
 
-    writer.observe("write_calo_hits", &HitRNTupleWriter::write_calo, concurrency::unlimited)
-        .input_family(selector("calorimeter_hits"));
+    // The fold's accumulator counts the data cells written. Its job-level
+    // result is what finish() waits for.
+    auto registered_writer =
+        writer.fold("write_hits", &HitRNTupleWriter::write, concurrency::unlimited, "job");
+    hit_selectors(registered_writer).output_product_suffixes("cells_written");
 
-    writer.observe("write_sbt_hits", &HitRNTupleWriter::write_sbt, concurrency::unlimited)
-        .input_family(selector("sbt_hits"));
+    // The histograms are a value that a serial fold fills event by event, so
+    // filling needs no synchronisation. The result is a product of the job.
+    auto registered_histograms = m.fold(
+        "fill_validation_histograms",
+        [](SHiP::shannon::ValidationHistograms& histograms, UBTHits const& ubt_hits,
+           SBTHits const& sbt_hits, StrawTubesHits const& straw_tubes_hits,
+           CaloHits const& calorimeter_hits, TimeDetHits const& timing_detector_hits,
+           SimHits const& sim_hits, SimParticles const& sim_particles) {
+            SHiP::shannon::fill(histograms, ubt_hits, sbt_hits, straw_tubes_hits, calorimeter_hits,
+                                timing_detector_hits, sim_hits, sim_particles);
+        },
+        concurrency::serial, "job");
+    hit_selectors(registered_histograms).output_product_suffixes("validation_histograms");
 
-    writer.observe("write_straw_hits", &HitRNTupleWriter::write_straw, concurrency::unlimited)
-        .input_family(selector("straw_tubes_hits"));
-
-    writer.observe("write_timedet_hits", &HitRNTupleWriter::write_timedet, concurrency::unlimited)
-        .input_family(selector("timing_detector_hits"));
-
-    writer.observe("write_ubt_hits", &HitRNTupleWriter::write_ubt, concurrency::unlimited)
-        .input_family(selector("ubt_hits"));
-
-    writer.observe("write_sim_hits", &HitRNTupleWriter::write_sim_hits, concurrency::unlimited)
-        .input_family(passthrough("sim_hits"));
-
-    writer
-        .observe("write_sim_particles", &HitRNTupleWriter::write_sim_particles,
-                 concurrency::unlimited)
-        .input_family(passthrough("sim_particles"));
-
-    auto const histogrammer = m.make<DigiHistogrammer>(histo_file);
-    auto registered_histogrammer =
-        histogrammer.observe("validate", &DigiHistogrammer::observe, concurrency::unlimited);
-    hit_selectors(registered_histogrammer);
+    // Runs once, after the last data cell has been written and histogrammed. A
+    // job that stops during the event loop leaves no histogram file.
+    writer.observe("finish_output", &HitRNTupleWriter::finish, concurrency::serial)
+        .input_family(
+            product_selector{.creator = "write_hits", .layer = "job", .suffix = "cells_written"},
+            product_selector{.creator = "fill_validation_histograms",
+                             .layer = "job",
+                             .suffix = "validation_histograms"});
 }

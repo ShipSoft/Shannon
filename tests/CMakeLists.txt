@@ -27,6 +27,13 @@ add_executable(test_digitise test_digitise.cpp)
 target_link_libraries(test_digitise PRIVATE shannon_core Catch2::Catch2WithMain)
 catch_discover_tests(test_digitise)
 
+add_executable(test_validation_histograms test_validation_histograms.cpp)
+target_link_libraries(
+    test_validation_histograms
+    PRIVATE shannon_validation ROOT::RIO Catch2::Catch2WithMain
+)
+catch_discover_tests(test_validation_histograms)
+
 # Runs the workflow on an input with hits of an unknown detector id.
 add_test(
     NAME unknown_detector
