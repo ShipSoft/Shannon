@@ -360,7 +360,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/phlex-0.4.3-np2py314hf358981_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root-6.42.00-py314hac8cc23_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root_base-6.42.00-cxx23_h5cd3b85_0.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.6.0-h536c456_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.7.0-h536c456_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
       linux-aarch64:
@@ -704,7 +704,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/phlex-0.4.3-np2py314ha034b51_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root-6.42.00-py314hfb46a74_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root_base-6.42.00-cxx23_h4f4616b_0.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.6.0-h1fb7882_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.7.0-h1fb7882_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
   default:
@@ -1043,7 +1043,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/phlex-0.4.3-np2py314hf358981_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root-6.42.00-py314hac8cc23_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root_base-6.42.00-cxx23_h5cd3b85_0.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.6.0-h536c456_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.7.0-h536c456_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
       linux-aarch64:
@@ -1376,7 +1376,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/phlex-0.4.3-np2py314ha034b51_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root-6.42.00-py314hfb46a74_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root_base-6.42.00-cxx23_h4f4616b_0.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.6.0-h1fb7882_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.7.0-h1fb7882_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
   dev:
@@ -1717,7 +1717,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/phlex-0.4.3-np2py314hf358981_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root-6.42.00-py314hac8cc23_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root_base-6.42.00-cxx23_h5cd3b85_0.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.6.0-h536c456_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.7.0-h536c456_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
       linux-aarch64:
@@ -2052,7 +2052,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/phlex-0.4.3-np2py314ha034b51_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root-6.42.00-py314hfb46a74_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root_base-6.42.00-cxx23_h4f4616b_0.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.6.0-h1fb7882_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.7.0-h1fb7882_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
   lint:
@@ -2398,7 +2398,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/phlex-0.4.3-np2py314hf358981_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root-6.42.00-py314h3cfba22_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-64/root_base-6.42.00-cxx23_h90bb38c_1.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.6.0-h536c456_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.7.0-h536c456_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
       - pypi: https://files.pythonhosted.org/packages/43/eb/58ff56048056c275420920a326c10e1de54f28d95f3b9473517453ebbe10/gersemi-0.30.0-cp314-cp314-manylinux_2_28_x86_64.whl
@@ -2737,7 +2737,7 @@ environments:
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/phlex-0.4.3-np2py314ha034b51_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root-6.42.00-py314hc28bdfa_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/root_base-6.42.00-cxx23_hd69d2a1_1.conda
-      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.6.0-h1fb7882_1.conda
+      - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.7.0-h1fb7882_0.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
       - conda: https://prefix.dev/ship-experiment/stable/noarch/ship-random-0.4.0-hcf0848a_0.conda
       - pypi: https://files.pythonhosted.org/packages/f8/6a/5a479aaa1346ce744ec9b4ddcb45175aa01bdd16f42933eca19ab646a6b7/gersemi-0.30.0-cp314-cp314-manylinux_2_28_aarch64.whl
@@ -13481,22 +13481,22 @@ packages:
     - root_base >=6.42.0,<6.42.1.0a0
   size: 322566929
   timestamp: 1796870169133
-- conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.6.0-h536c456_1.conda
-  sha256: 9fe2ba8fd44365334e57059e034a003f7e994765840c03ca72dc449aac22002a
-  md5: 1cee0f72e9c97cc2b9af7dee0e43bb6a
+- conda: https://prefix.dev/ship-experiment/stable/linux-64/shipdatamodel-0.7.0-h536c456_0.conda
+  sha256: 8ebcde5156b1912393cab5ecf788ba5a54d6b80fef9961efe466f9c2ee125246
+  md5: d59a550522184a61b67c0c09fc8b0c86
   depends:
   - libstdcxx >=15
   - libgcc >=15
   - __glibc >=2.17,<3.0.a0
   - root_base >=6.42.0,<6.42.1.0a0
-  - root_cxx_standard ==23
   - mp-units >=2.5.0,<2.6.0a0
+  - root_cxx_standard ==23
   license: LGPL-3.0-or-later
   run_exports:
     weak:
-    - shipdatamodel >=0.6.0,<0.7.0a0
-  size: 102587
-  timestamp: 1795770839409
+    - shipdatamodel >=0.7.0,<0.8.0a0
+  size: 244259
+  timestamp: 1797538924581
 - conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/mp-units-2.5.0-h300e7cd_6.conda
   sha256: 6a57eacd4aca45796205bfa07770643d2c695a03a9e79f4f64af64f199546b55
   md5: e8b2b45ce8bc22184a624efabfd0f5c8
@@ -13752,21 +13752,21 @@ packages:
     - root_base >=6.42.0,<6.42.1.0a0
   size: 261319401
   timestamp: 1796857309573
-- conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.6.0-h1fb7882_1.conda
-  sha256: aa6b9d12e15d664654d615bcc45fde4ccf66f3a26a03d6f947c22692f809e523
-  md5: 3a238a2459f037de4adfcb63f117eb05
+- conda: https://prefix.dev/ship-experiment/stable/linux-aarch64/shipdatamodel-0.7.0-h1fb7882_0.conda
+  sha256: 3482978af9f4c2523aa6957e9648f07e9e3ec9ff08a91f8a2fec16ba81af3b43
+  md5: 5809a738919961183f9f811744bdc0ba
   depends:
   - libstdcxx >=15
   - libgcc >=15
-  - root_base >=6.42.0,<6.42.1.0a0
   - mp-units >=2.5.0,<2.6.0a0
   - root_cxx_standard ==23
+  - root_base >=6.42.0,<6.42.1.0a0
   license: LGPL-3.0-or-later
   run_exports:
     weak:
-    - shipdatamodel >=0.6.0,<0.7.0a0
-  size: 100664
-  timestamp: 1795770842016
+    - shipdatamodel >=0.7.0,<0.8.0a0
+  size: 243113
+  timestamp: 1797538920419
 - conda: https://prefix.dev/ship-experiment/stable/noarch/random123-1.14.0-h4616a5c_1.conda
   sha256: ff55db42aa3b6f81456675f05d48546da04bea61e0e342188ab781c633586012
   md5: a43dc6c01f64145e2e9d8959c6d405f6
