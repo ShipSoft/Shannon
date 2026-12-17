@@ -64,7 +64,7 @@ clang-tools = ">=20"
 # dependency, and the solver can pick the channel binary over the sibling
 # checkout (ShipSoft/aegir#90).
 [feature.released.dependencies]
-shipdatamodel = ">=0.6.0"
+shipdatamodel = ">=0.7.0"
 
 [activation]
 scripts = ["activate.sh"]

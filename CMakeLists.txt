@@ -24,7 +24,7 @@ else()
 endif()
 
 # Dependencies
-find_package(SHiPDataModel REQUIRED)
+find_package(SHiPDataModel 0.7 REQUIRED)
 find_package(SHiPRandom 0.4 REQUIRED)
 
 if(POLICY CMP0167)
