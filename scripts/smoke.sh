@@ -7,7 +7,11 @@
 # digitisation workflow end to end, and check that the outputs were produced.
 set -euo pipefail
 
-./build/make_test_input smoke_input.root 10
+# Two jobs merged with hadd, as production inputs are: each restarts its event
+# numbers at 0, so this checks that read_sim_file ranks events across jobs.
+./build/make_test_input smoke_input_job0.root 5
+./build/make_test_input smoke_input_job1.root 5
+hadd -f smoke_input.root smoke_input_job0.root smoke_input_job1.root
 
 # Remove outputs from previous runs so stale files cannot pass the checks.
 rm -f smoke_digi_output.root smoke_digi_validation.root
