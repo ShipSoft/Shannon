@@ -12,6 +12,7 @@
 #include "phlex/module.hpp"
 #include "phlex/source.hpp"
 #include "utilities/approx_sorted_random.hpp"
+#include "utilities/global_event_rank.hpp"
 #include "utilities/sorted_random.hpp"
 
 #include <ROOT/RNTupleReader.hxx>
@@ -50,38 +51,31 @@ template <TimeGenerator TimeGen>
 void register_time_provider(auto& m, std::shared_ptr<TimeGen> gen,
                             std::shared_ptr<ROOT::RNTupleReader> reader,
                             std::shared_ptr<ROOT::RNTupleView<std::uint64_t>> view,
+                            std::shared_ptr<global_event_rank const> rank,
                             phlex::experimental::identifier const& layer) {
-    // Provide a random time.
+    // Provide a random time, ordered by the event's rank in the whole file.
     m.provide(
          "provide_time",
-         [gen = std::move(gen), reader = std::move(reader),
-          view = std::move(view)](data_cell_index const& id) -> double {
+         [gen = std::move(gen), reader = std::move(reader), view = std::move(view),
+          rank = std::move(rank)](data_cell_index const& id) -> double {
              auto const entry_index = static_cast<ROOT::NTupleSize_t>(id.number());
-             return gen->next((*view)(entry_index));
+             return gen->next((*rank)(entry_index, (*view)(entry_index)));
          },
          concurrency::serial)
         .output_product("rntuple_source", "time", layer);
 }
 
-// The number of events aegir processed for the file, summed over its
-// provenance records: one per job, so a file merged with hadd has several.
-// nullopt for files written before aegir recorded provenance.
-std::optional<double> read_pot_from_summary(std::string const& filename) {
+// The event counts of each job in the file's provenance, in file order: one
+// record per job, so a file merged with hadd has several. Empty for files
+// written before aegir recorded provenance.
+std::vector<job_counts> read_job_counts(std::string const& filename) {
     auto const provenance = SHiP::io::read_provenance(filename);
-    if (provenance.jobs.empty()) {
-        return std::nullopt;
+    std::vector<job_counts> jobs;
+    jobs.reserve(provenance.jobs.size());
+    for (auto const& job : provenance.jobs) {
+        jobs.push_back({.n_written = job.n_events_written, .n_processed = job.n_events_processed});
     }
-    auto const totals = SHiP::io::sum_counts(provenance.jobs);
-
-    // Written can equal processed when nothing was filtered.
-    if (totals.n_events_written > totals.n_events_processed) {
-        throw std::runtime_error("provenance of " + filename + ": n_events_written (" +
-                                 std::to_string(totals.n_events_written) +
-                                 ") exceeds n_events_processed (" +
-                                 std::to_string(totals.n_events_processed) + ")");
-    }
-
-    return static_cast<double>(totals.n_events_processed);
+    return jobs;
 }
 
 // Reproducibility is opt-in, as in aegir: without a configured time_seed, draw
@@ -150,18 +144,31 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     // that can run concurrently, and RNTupleReader is not thread-safe.
     std::shared_ptr<ROOT::RNTupleReader> particle_reader =
         ROOT::RNTupleReader::Open(ntuple_name, input_file);
+    auto const n_entries = particle_reader->GetNEntries();
 
     // Check before the pot logic, which would otherwise report n_events_processed = 0
     // as a bad pot value. Providers index entries directly, so an empty ntuple
     // can't be digitised.
-    if (particle_reader->GetNEntries() == 0) {
+    if (n_entries == 0) {
         throw std::runtime_error(
             std::format("read_sim_file: '{}' has no entries in ntuple '{}'; nothing to digitise",
                         input_file, ntuple_name));
     }
 
     // First try and get some useful numbers out of the input file and the config
-    auto const pot_from_file = read_pot_from_summary(input_file);
+    auto const jobs = read_job_counts(input_file);
+    // Summed over the jobs; checks each job wrote no more than it processed.
+    std::optional<global_event_rank> const file_ranks =
+        jobs.empty() ? std::nullopt : std::optional{global_event_rank{jobs}};
+    // A provenance that doesn't account for every entry describes another file.
+    if (file_ranks && file_ranks->n_entries() != n_entries) {
+        throw std::runtime_error(
+            std::format("read_sim_file: the provenance of '{}' accounts for {} events written, but "
+                        "ntuple '{}' has {} entries",
+                        input_file, file_ranks->n_entries(), ntuple_name, n_entries));
+    }
+    auto const pot_from_file =
+        file_ranks ? std::optional{static_cast<double>(file_ranks->n_events())} : std::nullopt;
     auto const pot_from_cfg = config.get_if_present<double>("pot");
     if (!pot_from_file && !pot_from_cfg) {
         throw std::invalid_argument("no provenance in input and no 'pot' in config");
@@ -192,12 +199,6 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     }
     double const high_time =
         spill_time_ns * pot_sim / nominal_pot_per_spill;  // Length of time simulated
-    // Event numbers run over the events aegir processed; that's only the PoT
-    // count for PoT-based samples (for a particle gun the config pot just sets
-    // how much spill time the events are spread over).
-    auto const n_events =
-        static_cast<std::uint64_t>(std::llround(pot_from_file ? *pot_from_file : pot_sim));
-
     auto particle_view = std::make_shared<ROOT::RNTupleView<std::vector<SHiP::SimParticle>>>(
         particle_reader->GetView<std::vector<SHiP::SimParticle>>(particles_field));
 
@@ -260,16 +261,47 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     auto evt_number_view = std::make_shared<ROOT::RNTupleView<std::uint64_t>>(
         evt_number_reader->GetView<std::uint64_t>("event_number"));
 
+    // Times are ordered by each event's rank in the whole file. Ranks run over
+    // the events aegir processed; that's only the PoT count for PoT-based
+    // samples (for a particle gun the config pot just sets how much spill time
+    // the events are spread over). Without provenance, treat the file as one
+    // job that processed pot events.
+    std::shared_ptr<global_event_rank const> rank;
+    if (file_ranks) {
+        rank = std::make_shared<global_event_rank const>(*file_ranks);
+    } else {
+        auto const n_pot = static_cast<std::uint64_t>(std::llround(pot_sim));
+        if (n_entries > n_pot) {
+            throw std::invalid_argument(
+                std::format("read_sim_file: '{}' has {} entries, more than the pot of {}",
+                            input_file, n_entries, n_pot));
+        }
+        rank = std::make_shared<global_event_rank const>(
+            std::vector<job_counts>{{.n_written = n_entries, .n_processed = n_pot}});
+    }
+    auto const n_events = rank->n_events();
+
+    // Check every event number now, so a bad one stops the job before any
+    // output is written rather than partway through.
+    for (ROOT::NTupleSize_t entry = 0; entry < n_entries; ++entry) {
+        try {
+            static_cast<void>((*rank)(entry, (*evt_number_view)(entry)));
+        } catch (std::out_of_range const& e) {
+            throw std::runtime_error(std::format("read_sim_file: '{}': {}", input_file, e.what()));
+        }
+    }
+
     if (time_gen_mode == "approximate") {
         register_time_provider(m,
                                std::make_shared<approx_sorted_random>(time_seed, time_offset_stream,
                                                                       high_time, n_events),
-                               std::move(evt_number_reader), std::move(evt_number_view), layer);
+                               std::move(evt_number_reader), std::move(evt_number_view), rank,
+                               layer);
     } else {
         register_time_provider(
             m,
             std::make_shared<sorted_random>(time_seed, time_offset_stream, high_time, n_events,
                                             max_group_size, time_cache_depth),
-            std::move(evt_number_reader), std::move(evt_number_view), layer);
+            std::move(evt_number_reader), std::move(evt_number_view), std::move(rank), layer);
     }
 }
