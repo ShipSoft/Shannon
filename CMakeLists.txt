@@ -83,7 +83,10 @@ target_link_libraries(
 # Digitisation plugin
 add_library(digitise_hits MODULE src/digitise_hits.cpp)
 target_include_directories(digitise_hits PUBLIC "${PROJECT_BINARY_DIR}")
-target_link_libraries(digitise_hits PRIVATE phlex::module shannon_core)
+target_link_libraries(
+    digitise_hits
+    PRIVATE phlex::module shannon_core spdlog::spdlog
+)
 
 # Digitised output module plugin
 add_library(digitised_output_module MODULE src/digitised_output_module.cpp)

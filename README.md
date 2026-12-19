@@ -24,6 +24,12 @@ Hit smearing uses a counter-based Philox generator from
 [ship-random](../ship-random/index.md), seeded per event, so results are
 reproducible regardless of the number of threads.
 
+A simulated hit that can't be digitised (its detector id has no digitiser) is
+left out of the output and counted. `digitise_hits` publishes the counts per
+event as the `diagnostics` product, sums them over the job, and fails the job
+at the end if any hit was left out. Set `on_error: 'warn'` on the module to
+log a warning instead.
+
 The digitisation itself is a set of free functions in
 `include/SHiP/shannon/` (`digitise_event` and the per-detector models), built
 as the static library `shannon_core`. They don't depend on Phlex and are

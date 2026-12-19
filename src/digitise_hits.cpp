@@ -14,11 +14,15 @@
 #include "phlex/model/handle.hpp"
 #include "phlex/module.hpp"
 
+#include <tuple>
+
 #include <SHiP/SimHit.hpp>
 #include <SHiP/shannon/digitise.hpp>
 #include <cstdint>
+#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace phlex;
@@ -35,18 +39,60 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
             "digitise_hits: 'pot' is no longer read here; set it on the read_sim_file source");
     }
 
+    // What to do at the end of the job when simulated hits were left out of
+    // the digitised output: fail the job, or only warn.
+    auto const on_error = config.get<std::string>("on_error", "fail");
+    if (on_error != "fail" && on_error != "warn") {
+        throw std::invalid_argument("digitise_hits: on_error must be 'fail' or 'warn', got '" +
+                                    on_error + "'");
+    }
+    bool const fail_on_error = on_error == "fail";
+
     m.transform(
          "digitise_hits",
          [seed](phlex::handle<std::vector<::SHiP::SimHit>> sim_hits,
                 double const event_time_offset) {
-             return SHiP::shannon::digitise_event(*sim_hits, event_time_offset, seed,
-                                                  sim_hits.data_cell_index().number());
+             auto event = SHiP::shannon::digitise_event(*sim_hits, event_time_offset, seed,
+                                                        sim_hits.data_cell_index().number());
+             return std::tuple_cat(std::move(event.hits), std::tuple{event.diagnostics});
          },
          concurrency::unlimited)
         .input_family(
             product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "sim_hits"},
             product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "time"})
-        // Positional: must match the element order of the DigitisedHits tuple.
+        // Positional: the element order of the DigitisedHits tuple, then the
+        // diagnostics.
         .output_product_suffixes("ubt_hits", "sbt_hits", "straw_tubes_hits", "calorimeter_hits",
-                                 "timing_detector_hits");
+                                 "timing_detector_hits", "diagnostics");
+
+    // Sum the per-event diagnostics over the job. The fold runs serially, so
+    // the accumulator needs no synchronisation.
+    m.fold(
+         "digitisation_summary",
+         [](SHiP::shannon::DigitisationDiagnostics& total,
+            SHiP::shannon::DigitisationDiagnostics const& event) { total += event; },
+         concurrency::serial, "job")
+        .input_family(
+            product_selector{.creator = "digitise_hits", .layer = layer, .suffix = "diagnostics"})
+        .output_product_suffixes("summary");
+
+    // Runs once, after the last event.
+    m.observe(
+         "check_digitisation",
+         [fail_on_error](SHiP::shannon::DigitisationDiagnostics const& total) {
+             if (total.rejected() == 0) {
+                 return;
+             }
+             auto const message =
+                 "digitise_hits: " + std::to_string(total.unknown_detector) +
+                 " simulated hits have a detector id without a digitiser and are missing from "
+                 "the output";
+             if (fail_on_error) {
+                 throw std::runtime_error(message);
+             }
+             spdlog::warn("{}", message);
+         },
+         concurrency::serial)
+        .input_family(product_selector{
+            .creator = "digitisation_summary", .layer = "job", .suffix = "summary"});
 };
