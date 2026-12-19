@@ -11,7 +11,7 @@
 
 #include "ShannonConfig.h"
 #include "phlex/core/product_selector.hpp"
-#include "phlex/model/data_cell_index.hpp"
+#include "phlex/model/handle.hpp"
 #include "phlex/module.hpp"
 
 #include <SHiP/SimHit.hpp>
@@ -37,13 +37,13 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
 
     m.transform(
          "digitise_hits",
-         [seed](data_cell_index const& id, std::vector<::SHiP::SimHit> const& sim_hits,
+         [seed](phlex::handle<std::vector<::SHiP::SimHit>> sim_hits,
                 double const event_time_offset) {
-             return SHiP::shannon::digitise_event(sim_hits, event_time_offset, seed, id.number());
+             return SHiP::shannon::digitise_event(*sim_hits, event_time_offset, seed,
+                                                  sim_hits.data_cell_index().number());
          },
          concurrency::unlimited)
         .input_family(
-            product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "id"},
             product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "sim_hits"},
             product_selector{.creator = "rntuple_source", .layer = layer, .suffix = "time"})
         // Positional: must match the element order of the DigitisedHits tuple.
