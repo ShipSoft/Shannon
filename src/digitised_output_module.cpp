@@ -42,6 +42,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -73,12 +74,12 @@ class RNTupleFileService {
     [[nodiscard]] std::string const& filename() const { return filename_; }
 
     // Write the file's directory and close it. Call once every RNTuple writer
-    // of the file has been closed.
+    // of the file has been closed. Throws if ROOT recorded a write error, which
+    // Close() can still do.
     void close() {
         file_->Write();
-        bool const failed = file_->TestBit(TFile::kWriteError);
         file_->Close();
-        if (failed) {
+        if (file_->TestBit(TFile::kWriteError)) {
             throw std::runtime_error{"Could not write ROOT output file: " + filename_};
         }
     }
@@ -131,10 +132,18 @@ class TypedHitWriter {
         }
     }
 
-    // Flush what the fill contexts still hold and commit the RNTuple. Not
-    // thread-safe: call when no thread is writing any more.
+    // Flush what the fill contexts still hold and commit the RNTuple. Throws if
+    // either fails; the destructors would do the same work but only log the
+    // failure. Not thread-safe: call when no thread is writing any more.
     void close() {
+        for (auto const& state : states_) {
+            if (state.context) {
+                state.context->FlushCluster();
+            }
+        }
+        // CommitDataset() needs every fill context to be gone.
         states_.clear();
+        writer_->CommitDataset();
         writer_.reset();
     }
 
@@ -240,6 +249,23 @@ void write_provenance_record(std::string const& filename, ProvenanceConfig const
     spdlog::info("digitised_output_module: wrote provenance to '{}'", filename);
 }
 
+// Remove the histogram file of an earlier job, so that a job that stops early
+// does not leave it next to its own hits. Resolves symbolic links, so that a
+// link to the file stays. Throws if the file cannot be removed.
+void remove_previous_histograms(std::string const& filename) {
+    auto const path = std::filesystem::weakly_canonical(filename);
+    if (!std::filesystem::is_regular_file(path)) {
+        return;
+    }
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    if (error) {
+        throw std::runtime_error(
+            "digitised_output_module: could not remove the previous histogram file '" + filename +
+            "': " + error.message());
+    }
+}
+
 // Writes every hit collection of a data cell to its own RNTuple of one file.
 //
 // write() is registered as a fold over the data cells and finish() as an
@@ -310,13 +336,14 @@ class HitRNTupleWriter {
         if (closed_) {
             return;
         }
-        // The job ended before finish() ran, so the event loop did not complete.
+        // The event loop did not complete, or finish() failed.
         // ROOT still commits what was written when the members are destroyed.
         try {
             spdlog::warn(
                 "digitised_output_module: the job ended before '{}' was closed; the file is "
-                "incomplete and has no provenance record",
-                file_service_.filename());
+                "incomplete and has no provenance record, and the histogram file '{}' was not "
+                "written",
+                file_service_.filename(), histogram_filename_);
         } catch (...) {  // NOLINT(bugprone-empty-catch): logging must not throw from here
         }
     }
@@ -411,6 +438,10 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
     if (provenance.pot && !(*provenance.pot > 0.0)) {
         throw std::runtime_error("digitised_output_module: pot must be positive");
     }
+
+    // Before the writer replaces the RNTuple file, so that a failure here leaves
+    // the earlier job's output as it was.
+    remove_previous_histograms(histo_file);
 
     auto const writer = m.make<HitRNTupleWriter>(rntuple_file, std::move(provenance), histo_file);
 
