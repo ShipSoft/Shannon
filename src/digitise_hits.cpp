@@ -7,6 +7,9 @@
 // Digitises simulated hits into per-detector reconstructed hit collections.
 // A fresh counter-based RNG is seeded per event from (seed, event number),
 // so results are reproducible under full concurrency.
+//
+// With skip_out_of_spill, hits outside the spill are dropped: radioactive
+// decays can leave hits minutes to hours after the event that made the nuclei.
 
 #include "ShannonConfig.h"
 #include "phlex/core/product_selector.hpp"
@@ -24,14 +27,19 @@
 #include <SHiP/detectors/UBTHit.hpp>
 #include <SHiP/detectors/detector_id.hpp>
 #include <SHiP/random/philox_rng.hpp>
+#include <atomic>
 #include <cstdint>
 #include <detectors/calorimeter.hpp>
 #include <detectors/straw_tubes.hpp>
 #include <detectors/surround_tagger.hpp>
 #include <detectors/timing_detector.hpp>
 #include <detectors/upstream_tagger.hpp>
+#include <memory>
+#include <optional>
+#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
+#include <utilities/spill.hpp>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -51,20 +59,62 @@ using DigitisedHits = std::tuple<std::vector<::SHiP::UBTHit>, std::vector<::SHiP
                                  std::vector<::SHiP::StrawTubesHit>, std::vector<::SHiP::CaloHit>,
                                  std::vector<::SHiP::TimeDetHit>>;
 
+// Counts the hits left out because they are outside the spill, over all events,
+// and reports them when the job ends.
+class SkippedHits {
+   public:
+    SkippedHits() = default;
+    SkippedHits(SkippedHits const&) = delete;
+    SkippedHits& operator=(SkippedHits const&) = delete;
+    SkippedHits(SkippedHits&&) = delete;
+    SkippedHits& operator=(SkippedHits&&) = delete;
+    ~SkippedHits() {
+        spdlog::info("digitise_hits: skipped {} of {} hits outside the spill", skipped_.load(),
+                     total_.load());
+    }
+
+    void add(std::uint64_t skipped, std::uint64_t total) {
+        skipped_ += skipped;
+        total_ += total;
+    }
+
+   private:
+    std::atomic<std::uint64_t> skipped_{0};
+    std::atomic<std::uint64_t> total_{0};
+};
+
 class Digitiser {
    public:
+    // Without a window, hits at any time are digitised.
+    explicit Digitiser(std::optional<SHiP::shannon::SpillWindow> window) : window_{window} {
+        if (window_) {
+            skipped_hits_ = std::make_shared<SkippedHits>();
+        }
+    }
+
     [[nodiscard]]
     DigitisedHits operator()(std::vector<::SHiP::SimHit> const& sim_hits, double event_time_offset,
                              SHiP::random::PhiloxRng& rng) const {
         DigitisedHits result;
+        std::uint64_t skipped = 0;
         for (auto const& sim_hit : sim_hits) {
+            // Digitise first, so that skipping a hit doesn't change the random
+            // numbers the ones after it get.
+            auto digitised = digitise(sim_hit, event_time_offset, rng);
+            if (window_ && !window_->contains(sim_hit.time + event_time_offset)) {
+                ++skipped;
+                continue;
+            }
             std::visit(
                 [&result](auto&& concrete_hit) {
                     using Hit = std::remove_cvref_t<decltype(concrete_hit)>;
                     std::get<std::vector<Hit>>(result).push_back(
                         std::forward<decltype(concrete_hit)>(concrete_hit));
                 },
-                digitise(sim_hit, event_time_offset, rng));
+                std::move(digitised));
+        }
+        if (skipped_hits_) {
+            skipped_hits_->add(skipped, sim_hits.size());
         }
         return result;
     }
@@ -89,6 +139,8 @@ class Digitiser {
     }
 
    private:
+    std::optional<SHiP::shannon::SpillWindow> window_;
+    std::shared_ptr<SkippedHits> skipped_hits_;
     SHiP::shannon::UpstreamTagger upstream_tagger_;
     SHiP::shannon::SurroundTagger surround_tagger_;
     SHiP::shannon::StrawTubes straw_tubes_;
@@ -110,11 +162,24 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
             "digitise_hits: 'pot' is no longer read here; set it on the read_sim_file source");
     }
 
+    // The whole spill, not just the part of it that the simulated pot fills:
+    // activity later in the same spill is real, e.g. from slow neutrons.
+    auto const skip_out_of_spill = config.get<bool>("skip_out_of_spill", false);
+    auto const tolerance_ns = config.get_if_present<double>("spill_tolerance_ns");
+    if (tolerance_ns && !skip_out_of_spill) {
+        throw std::invalid_argument(
+            "digitise_hits: spill_tolerance_ns has no effect without skip_out_of_spill: true");
+    }
+    // 1 us is about three times the flight time of light through the experiment.
+    auto const window =
+        skip_out_of_spill ? std::optional{SHiP::shannon::SpillWindow{tolerance_ns.value_or(1000.0)}}
+                          : std::nullopt;
+
     m.transform(
          "digitise_hits",
-         [seed, digitiser = Digitiser{}](data_cell_index const& id,
-                                         std::vector<::SHiP::SimHit> const& sim_hits,
-                                         double const event_time_offset) {
+         [seed, digitiser = Digitiser{window}](data_cell_index const& id,
+                                               std::vector<::SHiP::SimHit> const& sim_hits,
+                                               double const event_time_offset) {
              SHiP::random::PhiloxRng rng{seed, digitise_stream, id.number()};
              return digitiser(sim_hits, event_time_offset, rng);
          },

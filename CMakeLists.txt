@@ -76,7 +76,7 @@ target_include_directories(
 )
 target_link_libraries(
     digitise_hits
-    PRIVATE phlex::module SHiP::DataModel SHiP::Random
+    PRIVATE phlex::module SHiP::DataModel SHiP::Random spdlog::spdlog
 )
 
 # Digitised output module plugin
