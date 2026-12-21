@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include "TFile.h"
 #include "TH1D.h"
 
 #include <ROOT/Hist/ConvertToTH1.hxx>
@@ -20,8 +21,10 @@ namespace {
 
 #if ROOT_VERSION_CODE >= ROOT_VERSION(6, 42, 0)
 using ROOT::RFile;
+using ROOT::Internal::GetRFileTFile;
 #else
 using ROOT::Experimental::RFile;
+using ROOT::Experimental::Internal::GetRFileTFile;
 #endif
 
 using Hist = ValidationHistograms::Hist;
@@ -155,18 +158,28 @@ void fill(ValidationHistograms& histograms, std::span<::SHiP::UBTHit const> ubt_
 
 std::expected<void, std::string> write_histograms(ValidationHistograms const& histograms,
                                                   std::filesystem::path const& path) {
-    // ROOT reports failures to open or write the file by throwing.
+    auto const failure = [&path](std::string const& reason) {
+        return std::unexpected{"could not write the validation histograms to '" + path.string() +
+                               "': " + reason};
+    };
+
+    // RFile throws if the file cannot be opened, or an object not be stored.
     try {
-        auto file = RFile::Recreate(path.string());
+        auto const file = RFile::Recreate(path.string());
         for (auto const& stored : stored_histograms) {
             auto th1 = ROOT::Experimental::Hist::ConvertToTH1D(histograms.*stored.histogram);
             th1->SetNameTitle(stored.name, stored.title);
             file->Put(stored.name, *th1);
         }
-        file->Close();
+        // RFile::Close() discards the TFile, and with it the only record of a
+        // failure of the last writes, so close the TFile itself.
+        auto* const tfile = GetRFileTFile(*file);
+        tfile->Close();
+        if (tfile->TestBit(TFile::kWriteError)) {
+            return failure("write error");
+        }
     } catch (std::exception const& e) {
-        return std::unexpected{"could not write the validation histograms to '" + path.string() +
-                               "': " + e.what()};
+        return failure(e.what());
     }
     return {};
 }
