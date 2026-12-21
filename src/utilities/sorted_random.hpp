@@ -167,8 +167,10 @@ class sorted_random {
     std::uint32_t m_stream;
     std::uint64_t m_n;
     std::uint64_t m_groupSize = 1000;
-    static constexpr int m_maxCacheDepth =
-        30;  // This keeps the memory requirement for the cache manageable
+    // Building a cache of this depth takes 40 MiB, twice that per further layer.
+    // It is deep enough for 1e9 events in groups of 1000; the walk computes any
+    // nodes below it.
+    static constexpr int m_maxCacheDepth = 20;
     int m_cacheDepth;
     static constexpr std::uint64_t m_maxGroupSize = 1000;
 };
