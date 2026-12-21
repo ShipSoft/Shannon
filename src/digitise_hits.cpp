@@ -40,7 +40,6 @@
 #include <stdexcept>
 #include <string>
 #include <utilities/spill.hpp>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -100,18 +99,17 @@ class Digitiser {
         for (auto const& sim_hit : sim_hits) {
             // Digitise first, so that skipping a hit doesn't change the random
             // numbers the ones after it get.
-            auto digitised = digitise(sim_hit, event_time_offset, rng);
+            auto const digitised = digitise(sim_hit, event_time_offset, rng);
             if (window_ && !window_->contains(sim_hit.time + event_time_offset)) {
                 ++skipped;
                 continue;
             }
             std::visit(
-                [&result](auto&& concrete_hit) {
+                [&result](auto const& concrete_hit) {
                     using Hit = std::remove_cvref_t<decltype(concrete_hit)>;
-                    std::get<std::vector<Hit>>(result).push_back(
-                        std::forward<decltype(concrete_hit)>(concrete_hit));
+                    std::get<std::vector<Hit>>(result).push_back(concrete_hit);
                 },
-                std::move(digitised));
+                digitised);
         }
         if (skipped_hits_) {
             skipped_hits_->add(skipped, sim_hits.size());
