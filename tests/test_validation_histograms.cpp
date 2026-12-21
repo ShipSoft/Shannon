@@ -7,9 +7,11 @@
 
 #include <SHiP/shannon/validation_histograms.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <csignal>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <vector>
 
@@ -40,6 +42,29 @@ class TempDir {
 
    private:
     std::filesystem::path path_;
+};
+
+// Limits the size of the files this process can write, until it is destroyed.
+// Writing beyond the limit then fails as it does on a full disk.
+class FileSizeLimit {
+   public:
+    explicit FileSizeLimit(rlim_t bytes) : previous_handler_{std::signal(SIGXFSZ, SIG_IGN)} {
+        REQUIRE(::getrlimit(RLIMIT_FSIZE, &previous_) == 0);
+        rlimit const limit{.rlim_cur = bytes, .rlim_max = previous_.rlim_max};
+        REQUIRE(::setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    }
+    FileSizeLimit(FileSizeLimit const&) = delete;
+    FileSizeLimit& operator=(FileSizeLimit const&) = delete;
+    FileSizeLimit(FileSizeLimit&&) = delete;
+    FileSizeLimit& operator=(FileSizeLimit&&) = delete;
+    ~FileSizeLimit() {
+        ::setrlimit(RLIMIT_FSIZE, &previous_);
+        static_cast<void>(std::signal(SIGXFSZ, previous_handler_));
+    }
+
+   private:
+    rlimit previous_{};
+    void (*previous_handler_)(int);
 };
 
 }  // namespace
@@ -115,4 +140,16 @@ TEST_CASE("a file that cannot be written is reported", "[validation]") {
     REQUIRE_FALSE(written);
     CHECK(written.error().contains(path.string()));
     CHECK_FALSE(std::filesystem::exists(path));
+}
+
+TEST_CASE("running out of space while writing is reported", "[validation]") {
+    SHiP::shannon::ValidationHistograms const histograms;
+    TempDir const dir;
+    auto const path = dir.path() / "validation.root";
+    REQUIRE(SHiP::shannon::write_histograms(histograms, path));
+    auto const full_size = std::filesystem::file_size(path);
+
+    // One byte short, so that only the end of the file cannot be written.
+    FileSizeLimit const limit{full_size - 1};
+    CHECK_FALSE(SHiP::shannon::write_histograms(histograms, path));
 }
