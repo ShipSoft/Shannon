@@ -41,3 +41,14 @@ add_test(
         "${PROJECT_SOURCE_DIR}/scripts/unknown_detector.sh"
         "${PROJECT_BINARY_DIR}"
 )
+
+add_executable(sorted_random_test sorted_random_test.cpp)
+target_include_directories(
+    sorted_random_test
+    PRIVATE "${PROJECT_SOURCE_DIR}/src"
+)
+target_link_libraries(
+    sorted_random_test
+    PRIVATE SHiP::Random Catch2::Catch2WithMain
+)
+catch_discover_tests(sorted_random_test)
