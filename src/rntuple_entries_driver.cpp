@@ -50,11 +50,16 @@ PHLEX_REGISTER_DRIVER(d, config) {
     // phlex matches the first parameter's type exactly, so the cursor is taken
     // by value rather than const&.
     // NOLINTBEGIN(performance-unnecessary-value-param)
-    return d.driver(phlex::fixed_hierarchy{std::vector<std::vector<std::string>>{{"job", layer}}},
-                    [n_events, layer](phlex::data_cell_cursor job) {
-                        for (std::size_t i = 0; i < n_events; ++i) {
-                            job.yield_child(layer, i);
-                        }
-                    });
+    //
+    // The job is listed as a layer of its own. phlex only tells a fold that the
+    // job is over, so that it can hand on its result, for the layers of the
+    // hierarchy, and digitise_hits folds over the whole job.
+    return d.driver(
+        phlex::fixed_hierarchy{std::vector<std::vector<std::string>>{{"job"}, {"job", layer}}},
+        [n_events, layer](phlex::data_cell_cursor job) {
+            for (std::size_t i = 0; i < n_events; ++i) {
+                job.yield_child(layer, i);
+            }
+        });
     // NOLINTEND(performance-unnecessary-value-param)
 }

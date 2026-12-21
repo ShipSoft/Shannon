@@ -7,6 +7,9 @@
 # the workflow an input with three hits of an unknown detector id and check
 # that the job fails by default and names the count, and that it completes
 # with a warning when on_error is 'warn'.
+#
+# The check runs once the job is over, so this also tests that the driver lets
+# a fold over the job finish.
 set -euo pipefail
 
 build_dir=${1:-build}
@@ -19,6 +22,13 @@ trap 'rm -rf "$work"' EXIT
 workflow() {
     cat > "$work/$1.jsonnet" <<JSONNET
 (import '$source_dir/workflows/smoke.jsonnet') + {
+  // The driver the production workflow uses, not the smoke test's generate_layers.
+  driver: {
+    cpp: 'rntuple_entries_driver',
+    input_file: '$work/input.root',
+    ntuple_name: 'events',
+    layer: 'spill',
+  },
   sources+: { rntuple_source+: { input_file: '$work/input.root' } },
   modules+: {
     digitise_hits+: { on_error: '$1' },
