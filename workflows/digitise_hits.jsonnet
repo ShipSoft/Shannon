@@ -32,6 +32,11 @@ local workflow = {
      digitise_hits: {
          cpp: 'digitise_hits',
          layer: 'spill',
+         // Drop hits outside the spill, e.g. from radioactive decays, which
+         // can be hours late. The tolerance is for the time of flight. The
+         // simulated truth is still written in full.
+         // skip_out_of_spill: true,
+         // spill_tolerance_ns: 1000,
      },
     output: {
       cpp: 'digitised_output_module',

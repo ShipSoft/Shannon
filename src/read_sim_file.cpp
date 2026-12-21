@@ -14,6 +14,7 @@
 #include "utilities/approx_sorted_random.hpp"
 #include "utilities/global_event_rank.hpp"
 #include "utilities/sorted_random.hpp"
+#include "utilities/spill.hpp"
 
 #include <ROOT/RNTupleReader.hxx>
 #include <ROOT/RNTupleView.hxx>
@@ -107,7 +108,6 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
         config.get<std::string>("particles_field", std::string{"sim_particles"});
     auto const hits_field = config.get<std::string>("hits_field", std::string{"sim_hits"});
     auto const layer = phlex::experimental::identifier{config.get<std::string>("layer")};
-    double const spill_time_ns = 1.2e9;         // Total length of a spill in ns
     double const nominal_pot_per_spill = 4e13;  // PoT per spill
 
     auto const time_gen_mode =
@@ -182,7 +182,7 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
             nominal_pot_per_spill));
     }
     double const high_time =
-        spill_time_ns * pot_sim / nominal_pot_per_spill;  // Length of time simulated
+        SHiP::shannon::spill_time_ns * pot_sim / nominal_pot_per_spill;  // Length of time simulated
     auto particle_view = std::make_shared<ROOT::RNTupleView<std::vector<SHiP::SimParticle>>>(
         particle_reader->GetView<std::vector<SHiP::SimParticle>>(particles_field));
 
