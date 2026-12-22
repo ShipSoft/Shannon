@@ -41,14 +41,15 @@ workflow() {
 JSONNET
 }
 
-expected='3 simulated hits have a detector id without a digitiser'
+# The count must not be the end of a larger number (13, 23, ...).
+expected='(^|[^0-9])3 simulated hits have a detector id without a digitiser'
 
 workflow fail
 if phlex -c "$work/fail.jsonnet" > "$work/fail.log" 2>&1; then
     echo "the job succeeded although hits were left out" >&2
     exit 1
 fi
-if ! grep -q "$expected" "$work/fail.log"; then
+if ! grep -qE "$expected" "$work/fail.log"; then
     echo "the failing job did not report the rejected hits:" >&2
     cat "$work/fail.log" >&2
     exit 1
@@ -60,7 +61,7 @@ if ! phlex -c "$work/warn.jsonnet" > "$work/warn.log" 2>&1; then
     cat "$work/warn.log" >&2
     exit 1
 fi
-if ! grep -q "$expected" "$work/warn.log"; then
+if ! grep -qE "$expected" "$work/warn.log"; then
     echo "the job did not warn about the rejected hits:" >&2
     cat "$work/warn.log" >&2
     exit 1
