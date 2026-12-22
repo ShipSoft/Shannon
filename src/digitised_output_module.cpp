@@ -337,9 +337,22 @@ class HitRNTupleWriter {
         file_service_.close();
         closed_ = true;
 
-        write_provenance_record(file_service_.filename(), provenance_, cells_written);
+        // Write the histograms even if the provenance record fails: they are
+        // the diagnostics of the run that failed. The job fails either way.
+        std::string provenance_error;
+        try {
+            write_provenance_record(file_service_.filename(), provenance_, cells_written);
+        } catch (std::exception const& e) {
+            provenance_error = e.what();
+        }
 
         auto const written = SHiP::shannon::write_histograms(histograms, histogram_filename_);
+        if (!provenance_error.empty()) {
+            throw std::runtime_error(
+                "digitised_output_module: could not write the provenance record to '" +
+                file_service_.filename() + "': " + provenance_error +
+                (written ? "" : "; " + written.error()));
+        }
         if (!written) {
             throw std::runtime_error("digitised_output_module: " + written.error());
         }
