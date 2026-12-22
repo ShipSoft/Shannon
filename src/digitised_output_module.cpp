@@ -12,6 +12,8 @@
 // Both files are finished by one node at the end of the job.
 
 #include "TFile.h"
+#include "TString.h"
+#include "TSystem.h"
 #include "phlex/core/product_selector.hpp"
 #include "phlex/module.hpp"
 
@@ -249,11 +251,22 @@ void write_provenance_record(std::string const& filename, ProvenanceConfig const
     spdlog::info("digitised_output_module: wrote provenance to '{}'", filename);
 }
 
+// The path TFile::Open would open: ROOT expands ~ and $VAR in file names, and
+// std::filesystem does not. Symbolic links are resolved as well.
+std::filesystem::path resolve_root_path(std::string const& filename) {
+    TString expanded{filename};
+    if (gSystem->ExpandPathName(expanded)) {
+        throw std::runtime_error("digitised_output_module: could not expand the file name '" +
+                                 filename + "'");
+    }
+    return std::filesystem::weakly_canonical(expanded.Data());
+}
+
 // Remove the histogram file of an earlier job, so that a job that stops early
 // does not leave it next to its own hits. Resolves symbolic links, so that a
 // link to the file stays. Throws if the file cannot be removed.
 void remove_previous_histograms(std::string const& filename) {
-    auto const path = std::filesystem::weakly_canonical(filename);
+    auto const path = resolve_root_path(filename);
     if (!std::filesystem::is_regular_file(path)) {
         return;
     }
@@ -393,8 +406,7 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
 
     // Writing the histogram file would truncate the RNTuple
     // output if both are configured to the same path.
-    if (std::filesystem::weakly_canonical(rntuple_file) ==
-        std::filesystem::weakly_canonical(histo_file)) {
+    if (resolve_root_path(rntuple_file) == resolve_root_path(histo_file)) {
         throw std::runtime_error(
             "digitised_output_module: rntuple_file and histo_file must "
             "differ (both resolve to '" +
