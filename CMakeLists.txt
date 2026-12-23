@@ -31,7 +31,7 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW) # use BoostConfig.cmake, not the removed FindBoost
 endif()
 find_package(spdlog REQUIRED)
-find_package(phlex 0.4.1 REQUIRED)
+find_package(phlex 0.5 REQUIRED)
 # 6.42: RNTupleReader::Open loads the class layouts stored in a file, which
 # data-model's I/O rules need to read older class versions.
 find_package(

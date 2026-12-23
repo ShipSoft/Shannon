@@ -34,7 +34,13 @@ using namespace phlex;
 
 PHLEX_REGISTER_ALGORITHMS(m, config) {
     printVersion();
-    auto const layer = phlex::experimental::identifier{config.get<std::string>("layer")};
+    auto const layer = phlex::identifier{config.get<std::string>("layer")};
+    // Products of this plugin's own algorithms are created by
+    // "<plugin label>:<algorithm>"; phlex passes the label as module_label.
+    auto const label = config.get<std::string>("module_label");
+    auto const own = [&label](std::string const& algorithm) {
+        return phlex::node_name{label + ":" + algorithm};
+    };
     auto const seed = static_cast<std::uint32_t>(config.get<int>("seed", 0));
 
     // pot moved to the read_sim_file source. phlex ignores unknown keys, so
@@ -90,8 +96,8 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
          [](SHiP::shannon::DigitisationDiagnostics& total,
             SHiP::shannon::DigitisationDiagnostics const& event) { total += event; },
          concurrency::serial, "job")
-        .input_family(
-            product_selector{.creator = "digitise_hits", .layer = layer, .suffix = "diagnostics"})
+        .input_family(product_selector{
+            .creator = own("digitise_hits"), .layer = layer, .suffix = "diagnostics"})
         .output_product_suffixes("summary");
 
     // Runs once, after the last event.
@@ -116,5 +122,5 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
          },
          concurrency::serial)
         .input_family(product_selector{
-            .creator = "digitisation_summary", .layer = "job", .suffix = "summary"});
+            .creator = own("digitisation_summary"), .layer = "job", .suffix = "summary"});
 };

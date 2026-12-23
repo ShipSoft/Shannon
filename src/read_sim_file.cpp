@@ -39,7 +39,6 @@
 #include <vector>
 
 using namespace phlex;
-using namespace phlex::experimental::literals;
 
 namespace {
 template <typename T>
@@ -52,17 +51,17 @@ void register_time_provider(auto& m, std::shared_ptr<TimeGen> gen,
                             std::shared_ptr<ROOT::RNTupleReader> reader,
                             std::shared_ptr<ROOT::RNTupleView<std::uint64_t>> view,
                             std::shared_ptr<global_event_rank const> rank,
-                            phlex::experimental::identifier const& layer) {
+                            phlex::identifier const& layer) {
     // Provide a random time, ordered by the event's rank in the whole file.
     m.provide(
-         "provide_time",
          [gen = std::move(gen), reader = std::move(reader), view = std::move(view),
           rank = std::move(rank)](data_cell_index const& id) -> double {
              auto const entry_index = static_cast<ROOT::NTupleSize_t>(id.number());
              return gen->next((*rank)(entry_index, (*view)(entry_index)));
          },
          concurrency::serial)
-        .output_product("rntuple_source", "time", layer);
+        .index_set(layer)
+        .output_product("rntuple_source", "time");
 }
 
 // The event counts of each job in the file's provenance, in file order: one
@@ -107,7 +106,7 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     auto const particles_field =
         config.get<std::string>("particles_field", std::string{"sim_particles"});
     auto const hits_field = config.get<std::string>("hits_field", std::string{"sim_hits"});
-    auto const layer = phlex::experimental::identifier{config.get<std::string>("layer")};
+    auto const layer = phlex::identifier{config.get<std::string>("layer")};
     double const nominal_pot_per_spill = 4e13;  // PoT per spill
 
     auto const time_gen_mode =
@@ -200,24 +199,24 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
     auto const time_seed = resolve_time_seed(config);
 
     m.provide(
-         "read_rntuple",
          [reader = std::move(particle_reader), view = std::move(particle_view)](
              data_cell_index const& id) -> std::vector<SHiP::SimParticle> {
              auto const entry_index = static_cast<ROOT::NTupleSize_t>(id.number());
              return (*view)(entry_index);
          },
          concurrency::serial)
-        .output_product("rntuple_source", "sim_particles", layer);
+        .index_set(layer)
+        .output_product("rntuple_source", "sim_particles");
 
     m.provide(
-         "read_rntuple_hits",
          [reader = std::move(hit_reader),
           view = std::move(hit_view)](data_cell_index const& id) -> std::vector<SHiP::SimHit> {
              auto const entry_index = static_cast<ROOT::NTupleSize_t>(id.number());
              return (*view)(entry_index);
          },
          concurrency::serial)
-        .output_product("rntuple_source", "sim_hits", layer);
+        .index_set(layer)
+        .output_product("rntuple_source", "sim_hits");
 
     // Without event numbers there is nothing to order the times by, so fall
     // back to uniform times seeded from the entry index.
@@ -226,14 +225,14 @@ PHLEX_REGISTER_PROVIDERS(m, config) {
             "read_sim_file: no 'event_number' field in '{}'; assigning uniform random times",
             input_file);
         m.provide(
-             "provide_time",
              [time_seed, high_time](data_cell_index const& id) -> double {
                  SHiP::random::PhiloxRng rng{time_seed, SHiP::shannon::streams::time_offset,
                                              id.number()};
                  return rng.uniform53(0.0, high_time);
              },
              concurrency::unlimited)
-            .output_product("rntuple_source", "time", layer);
+            .index_set(layer)
+            .output_product("rntuple_source", "time");
         return;
     }
 

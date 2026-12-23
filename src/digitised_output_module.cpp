@@ -414,10 +414,17 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
         config.get<std::string>("rntuple_file", std::string{"digitised_hits.root"});
     auto const histo_file =
         config.get<std::string>("histo_file", std::string{"digi_validation.root"});
-    auto const creator = phlex::experimental::identifier{
-        config.get<std::string>("creator", std::string{"digitise_hits"})};
-    auto const layer =
-        phlex::experimental::identifier{config.get<std::string>("layer", std::string{"spill"})};
+    // The full name of the node that creates the digitised hits,
+    // "<plugin label>:<algorithm>".
+    // Products of this plugin's own folds are created by
+    // "<plugin label>:<algorithm>"; phlex passes the label as module_label.
+    auto const label = config.get<std::string>("module_label");
+    auto const own = [&label](std::string const& algorithm) {
+        return phlex::node_name{label + ":" + algorithm};
+    };
+    auto const creator = phlex::node_name{
+        config.get<std::string>("creator", std::string{"digitise_hits:digitise_hits"})};
+    auto const layer = phlex::identifier{config.get<std::string>("layer", std::string{"spill"})};
 
     if (mode != "digi" && mode != "noop") {
         throw std::runtime_error("Unknown digitised_output_module mode: '" + mode +
@@ -435,13 +442,12 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
 
     auto selector = [&creator, &layer](char const* suffix) {
         return product_selector{
-            .creator = creator, .layer = layer, .suffix = phlex::experimental::identifier{suffix}};
+            .creator = creator, .layer = layer, .suffix = phlex::identifier{suffix}};
     };
 
     auto passthrough = [&layer](char const* suffix) {
-        return product_selector{.creator = "rntuple_source",
-                                .layer = layer,
-                                .suffix = phlex::experimental::identifier{suffix}};
+        return product_selector{
+            .creator = "rntuple_source", .layer = layer, .suffix = phlex::identifier{suffix}};
     };
 
     // Positional: must match the parameter order of the observe() overloads.
@@ -501,8 +507,9 @@ PHLEX_REGISTER_ALGORITHMS(m, config) {
     // job that stops during the event loop leaves no histogram file.
     writer.observe("finish_output", &HitRNTupleWriter::finish, concurrency::serial)
         .input_family(
-            product_selector{.creator = "write_hits", .layer = "job", .suffix = "cells_written"},
-            product_selector{.creator = "fill_validation_histograms",
+            product_selector{
+                .creator = own("write_hits"), .layer = "job", .suffix = "cells_written"},
+            product_selector{.creator = own("fill_validation_histograms"),
                              .layer = "job",
                              .suffix = "validation_histograms"});
 }
