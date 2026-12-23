@@ -1,7 +1,8 @@
 # Shannon
 Shannon is the digitisation package for the SHiP experiment. It turns the
-simulated hits written by [aegir](../simulation/index.md) into per-detector
-digitised hit collections, which [Trout](../trout/index.md) then reconstructs.
+simulated hits written by [aegir](https://github.com/ShipSoft/aegir) into
+per-detector digitised hit collections, which
+[Trout](https://github.com/ShipSoft/Trout) then reconstructs.
 
 Repository: [ShipSoft/Shannon](https://github.com/ShipSoft/Shannon)
 
@@ -21,11 +22,89 @@ configured with Jsonnet workflows (stage `digitisation`):
 | `digitised_output_module` | Writes one RNTuple per detector hit collection into a single ROOT file, plus validation histograms |
 
 Hit smearing uses a counter-based Philox generator from
-[ship-random](../ship-random/index.md), seeded per event, so results are
-reproducible regardless of the number of threads.
+[ship-random](https://github.com/ShipSoft/ship-random), seeded per event, so
+results are reproducible regardless of the number of threads.
+
+## Input
+
+An aegir output file: an RNTuple (usually `events`) with a
+`std::vector<SHiP::SimHit>` field `sim_hits` and a
+`std::vector<SHiP::SimParticle>` field `sim_particles`. Each entry is one
+simulated event. Shannon spreads the events over a spill of 1.2 s, using the
+number of protons on target (PoT) they represent: a sample of 4e13 PoT, the
+nominal spill, fills the whole spill. The PoT comes from the file's provenance
+record, which aegir writes, or from the `pot` option for older files.
+
+## Running
+
+After `pixi run build` (see below), inside `pixi shell` or with `pixi run`:
+
+```bash
+phlex -c workflows/digitise_hits.jsonnet
+```
 
 `workflows/digitise_hits.jsonnet` reads `../aegir/fixed_target_mt_output.root`
-and writes `digitised_hits.root`. Edit the paths for your own files.
+and writes `digitised_hits.root`. Edit the paths for your own files. The
+activation script puts the plugins on `PHLEX_PLUGIN_PATH`.
+
+## Configuration
+
+`rntuple_entries_driver` makes one `spill` data cell per entry of the input:
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `input_file` | required | The aegir output file |
+| `ntuple_name` | required | The RNTuple in it, usually `events` |
+| `layer` | `spill` | Name of the data layer |
+| `max_events` | all | Process only the first entries |
+
+`read_sim_file` (source):
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `input_file`, `ntuple_name`, `layer` | required | As for the driver |
+| `hits_field` | `sim_hits` | Field with the simulated hits |
+| `particles_field` | `sim_particles` | Field with the simulated particles |
+| `pot` | from the provenance | Simulated PoT. Required for files without provenance; if both are present, this one sets the time window and a warning is logged |
+| `time_seed` | drawn and logged | Seed for the event times. Set it to reproduce a run |
+| `time_generator` | `approximate` | How the sorted event times are drawn: `approximate` (beta-distributed order statistics) or `exact` |
+| `time_cache_depth`, `max_group_size` | `10`, `1000` | Tuning of the `exact` generator; leave them unless you know why |
+
+`digitise_hits` (transform):
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `layer` | required | Data layer to digitise |
+| `seed` | `0` | Seed of the smearing |
+| `skip_out_of_spill` | `false` | Drop hits outside the spill, e.g. from radioactive decays hours later. The simulated truth is still written in full |
+| `spill_tolerance_ns` | `1000` | With `skip_out_of_spill`, how far past the spill a hit may be, for the time of flight |
+
+`digitised_output_module` (observer):
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `rntuple_file` | `digitised_hits.root` | Output file |
+| `histo_file` | `digi_validation.root` | Validation histograms |
+| `mode` | `digi` | `noop` runs the chain without writing |
+| `layer` | `spill` | Data layer to write |
+| `run_info`, `input_files`, `pot`, `external_files` | empty | Recorded in the output's provenance; `workflows/digitise_hits.jsonnet` fills `run_info` and `input_files` |
+
+## Output
+
+`rntuple_file` holds one RNTuple per collection, one entry per hit, with the
+hit in a field called `hit`:
+
+| RNTuple | Hit type |
+|---------|----------|
+| `ubt_hits` | `SHiP::UBTHit` |
+| `sbt_hits` | `SHiP::SBTHit` |
+| `straw_tubes_hits` | `SHiP::StrawTubesHit` |
+| `timing_detector_hits` | `SHiP::TimeDetHit` |
+| `calorimeter_hits` | `SHiP::CaloHit` |
+| `sim_hits` | `SHiP::SimHit`, the simulated truth |
+| `sim_particles` | `SHiP::SimParticle`, the simulated truth |
+
+The file also holds the job's provenance record next to that of the input.
 
 ## Building
 
