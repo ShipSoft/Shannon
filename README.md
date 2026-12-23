@@ -32,8 +32,11 @@ An aegir output file: an RNTuple (usually `events`) with a
 `std::vector<SHiP::SimParticle>` field `sim_particles`. Each entry is one
 simulated event. Shannon spreads the events over a spill of 1.2 s, using the
 number of protons on target (PoT) they represent: a sample of 4e13 PoT, the
-nominal spill, fills the whole spill. The PoT comes from the file's provenance
-record, which aegir writes, or from the `pot` option for older files.
+nominal spill, fills the whole spill. Unless the `pot` option is set, Shannon
+counts each event the simulation processed as one proton on target, taking
+the number from the file's provenance record, which aegir writes. Set `pot`
+for particle-gun and other samples whose events are not one proton each, and
+for older files without provenance.
 
 ## Running
 
@@ -65,9 +68,9 @@ activation script puts the plugins on `PHLEX_PLUGIN_PATH`.
 | `input_file`, `ntuple_name`, `layer` | required | As for the driver |
 | `hits_field` | `sim_hits` | Field with the simulated hits |
 | `particles_field` | `sim_particles` | Field with the simulated particles |
-| `pot` | from the provenance | Simulated PoT. Required for files without provenance; if both are present, this one sets the time window and a warning is logged |
+| `pot` | events processed, from the provenance | Simulated PoT. Required for files without provenance; set it for particle-gun and other samples whose events are not one proton each. If the provenance is present too, this one sets the time window and a warning is logged |
 | `time_seed` | drawn and logged | Seed for the event times. Set it to reproduce a run |
-| `time_generator` | `approximate` | How the sorted event times are drawn: `approximate` (beta-distributed order statistics) or `exact` |
+| `time_generator` | `approximate` | How the event times are drawn: `approximate` (beta-distributed order statistics, roughly in order of event number; neighbouring events can swap) or `exact` (strictly in order). Files without an `event_number` field get uniform random times, and this option is not used |
 | `time_cache_depth`, `max_group_size` | `10`, `1000` | Tuning of the `exact` generator; leave them unless you know why |
 
 `digitise_hits` (transform):
