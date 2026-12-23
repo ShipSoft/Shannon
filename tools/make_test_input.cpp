@@ -17,27 +17,39 @@
 #include <SHiP/detectors/detector_id.hpp>
 #include <SHiP/io/Provenance.hpp>
 #include <SHiP/random/philox_rng.hpp>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <print>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
 // Not a value of SHiP::detector_id.
 constexpr std::int32_t unknown_detector_id = 99;
+
+// Unlike std::stoul, from_chars doesn't wrap a negative number around.
+bool parse_count(std::string_view const arg, std::uint64_t& count) {
+    auto const [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), count);
+    return error == std::errc{} && end == arg.data() + arg.size();
+}
 }  // namespace
 
 int main(int argc, char* argv[]) {
     std::string const filename = argc > 1 ? argv[1] : "smoke_input.root";
-    auto const n_events = argc > 2 ? std::stoul(argv[2]) : 10UL;
+    std::uint64_t n_events = 10;
+    if (argc > 2 && (!parse_count(argv[2], n_events) || n_events == 0)) {
+        std::println(stderr, "n_events must be a positive integer, not '{}'", argv[2]);
+        return 1;
+    }
     // Hits with a detector id that no digitiser knows, appended to the first
     // event. Used to test how the workflow reports hits it cannot digitise.
-    auto const n_unknown_hits = argc > 3 ? std::stoul(argv[3]) : 0UL;
-
-    if (n_events == 0) {
-        std::println(stderr, "n_events must be at least 1");
+    std::uint64_t n_unknown_hits = 0;
+    if (argc > 3 && !parse_count(argv[3], n_unknown_hits)) {
+        std::println(stderr, "n_unknown_hits must be a non-negative integer, not '{}'", argv[3]);
         return 1;
     }
     auto model = ROOT::RNTupleModel::Create();
@@ -86,7 +98,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (event == 0) {
-            for (unsigned long i = 0; i < n_unknown_hits; ++i) {
+            for (std::uint64_t i = 0; i < n_unknown_hits; ++i) {
                 SHiP::SimHit hit;
                 hit.detector_id = unknown_detector_id;
                 hits->push_back(hit);
