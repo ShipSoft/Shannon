@@ -3,7 +3,8 @@ message: If you use this software, please cite it as below.
 title: Shannon
 version: 0.6.0
 date-released: "2026-12-29"
-url: https://github.com/ShipSoft/Shannon
+doi: 10.5281/zenodo.25756985
+url: https://doi.org/10.5281/zenodo.25756985
 repository-code: https://github.com/ShipSoft/Shannon
 type: software
 license: LGPL-3.0-or-later
