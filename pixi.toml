@@ -16,7 +16,8 @@ requires-pixi = ">=0.68"
 # shipdatamodel is declared in [feature.released] below, not here, so the dev
 # environment can swap it for a sibling source build without this channel
 # spec in scope.
-phlex = ">=0.4.1"
+# phlex 0.5 changed the API Shannon uses; lift the cap once it is ported.
+phlex = ">=0.4.1,<0.5"
 root = ">=6.42"
 random123 = "*"
 # SHiP::random::PhiloxRng, the per-spill digitisation RNG.
