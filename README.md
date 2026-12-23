@@ -1,4 +1,7 @@
 # Shannon
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25756985.svg)](https://doi.org/10.5281/zenodo.25756985)
+
 Shannon is the digitisation package for the SHiP experiment. It turns the
 simulated hits written by [aegir](https://github.com/ShipSoft/aegir) into
 per-detector digitised hit collections, which
