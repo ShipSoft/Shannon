@@ -2,6 +2,79 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.0] - 2026-12-29
+
+### Features
+
+- Add sorted random number generators
+- Distribute input events in time
+- Read the input's event count from its provenance (#70)
+- Record job provenance in the digitised output
+- *(digitise_hits)* Add an option to skip hits outside the spill
+- [**breaking**] Count hits that cannot be digitised instead of throwing
+
+### Bug fixes
+
+- Use ROOT::RFile with ROOT 6.42
+- Keep linked libraries on macOS without --no-as-needed
+- *(pixi)* Diff clang-tidy-diff against the merge base
+- Rank events across the jobs of a merged input
+- Make install-hooks work with prek 0.6
+- Check the hooks path and drop old hook registrations
+- Require prek 0.6.1, the first with uninstall --scope
+- *(driver)* List the job as a layer so folds over the job finish
+- Fail the job when the output cannot be written
+- Report histogram write errors that occur on close
+- Expand file names as ROOT does before comparing or removing them
+- Write the histograms when the provenance record fails
+- Leave a negative seed out of the provenance record
+- *(read_sim_file)* Lower the maximum time cache depth to 20
+- *(make_test_input)* Reject negative counts of events and unknown hits
+- Let clang-tidy and gcovr count the CPUs
+
+### Refactor
+
+- Apply clang-tidy's mechanical fixes
+- Read simulation files directly now that ROOT 6.42 is required
+- *(digitise_hits)* Copy the digitised hits
+- Move the digitisation into a core library with unit tests
+- [**breaking**] Read the event index from the hit handle
+- [**breaking**] Write the output from one node at the end of the job
+
+### Documentation
+
+- Drop Geant4 from the dependency list and keywords
+- Link documentation site from README
+- Describe the pot and time_seed source settings
+- Describe the input, options and outputs in the README
+- Say how Shannon counts PoT and when event times are ordered
+
+### Testing
+
+- Add Catch2 unit tests
+- Match the whole rejected-hit count in unknown_detector.sh
+
+### Miscellaneous
+
+- Enhance README with detailed project information
+- Open automated PRs as ship's mate
+- Fail pull requests on new clang-tidy findings
+- Sync shared configs
+- Update pixi lock file
+- Move pixi lock updates to Renovate
+- Check the aggregator jobs with check-jobs
+
+### Build
+
+- *(pixi)* Add a dev environment
+- Relock libjsonnet from conda-forge
+- Require LLVM 20 for the clang-tidy-diff task
+- Lock ROOT 6.42
+- Drop the unused geant4 dependency
+- Drop unused pythia8 and geometry service dependencies
+- Require data-model 0.7
+- Cap phlex below 0.5
+
 ## [0.5.0] - 2026-10-20
 
 Digitised output can differ from earlier releases in the last bit: ship-random
