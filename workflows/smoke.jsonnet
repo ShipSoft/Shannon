@@ -30,7 +30,7 @@ local workflow = {
       mode: 'digi',
       rntuple_file: 'smoke_digi_output.root',
       histo_file: 'smoke_digi_validation.root',
-      creator: 'digitise_hits',
+      creator: 'digitise_hits:digitise_hits',
       layer: 'spill',
     },
   },
